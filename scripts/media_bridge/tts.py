@@ -566,7 +566,10 @@ def build_calls(items, engine: str, gemini_engine: str = "vertex", call_chars: i
             eng = "azure" if azure_line(it) else gemini_engine
         if eng in BLOCK_ENGINES:
             limit = call_chars or CALL_CHARS.get(eng, MAX_CALL_CHARS)
-            parts = _pieces(respell(it.lang, plain(it.text)), limit)
+            # Gemini keeps a stress mark (**words**: the reader's cloze answers); plain() drops it, and every Gemini
+            # call went out flat 2026-12-07..10 though the script held it. ElevenLabs gets the bare words.
+            said = INLINE.sub(lambda m: m.group(2), it.text) if eng in TOKEN_ENGINES else plain(it.text)
+            parts = _pieces(respell(it.lang, said), limit)
             for txt in parts:
                 last = calls[-1] if calls else None
                 # Gemini TTS tends to loop when one call repeats a passage (forum report,
