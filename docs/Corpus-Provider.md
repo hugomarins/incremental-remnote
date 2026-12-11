@@ -181,7 +181,7 @@ For a provider whose reader can follow RemNote's flashcard queue. The command **
 
 and `{ "op": "follow-queue", "stop": true }` when the queue is left or the switch is turned off. The answer is not used (an `ok` is enough). What the reader does with it is its own business: typically it opens the passage the card comes from once `revealed` is true, so the passage does not give the answer away. The queue never waits for the provider.
 
-While the switch is on, the command **Play the Passage in the Corpus Reader** (`quick: ppr`) sends `{ "op": "follow-queue", "play": true }`: the reader plays, or stops, the audio of the passage it found for the card. The answer may carry `found: false` (no passage) or `audio: false` (no audio), which the plugin says in a toast. Give the command a keyboard shortcut in RemNote's settings to use it without leaving the card.
+While the switch is on, the command **Play the Passage in the Corpus Reader** (`Alt`/`Opt` + `Shift` + `P`, `quick: ppr`) sends `{ "op": "follow-queue", "play": true }`: the reader plays, or stops, the audio of the passage it found for the card. The answer may carry `found: false` (no passage) or `audio: false` (no audio), which the plugin says in a toast. Its shortcut plays the passage without leaving the card.
 
 ### `find-figures` { #op-find-figures }
 

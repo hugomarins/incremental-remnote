@@ -98,7 +98,8 @@ export function registerCorpusCommands(plugin: ReactRNPlugin) {
       await plugin.app.registerCommand({
         id: playPassageInCorpusReaderCommandId,
         name: 'Play the Passage in the Corpus Reader',
-        description: 'While following the queue: the reader plays the audio of the passage it found for this card (again: stops it). Give it a keyboard shortcut to use it without leaving the card.',
+        description: 'While following the queue: the reader plays the audio of the passage it found for this card (again: stops it).',
+        keyboardShortcut: 'opt+shift+p',
         quickCode: 'ppr',
         action: async () => playPassageInReader(plugin),
       });

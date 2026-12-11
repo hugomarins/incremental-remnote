@@ -236,7 +236,7 @@ In the [Menu Hub](Plugin-Widgets-Reference.md#menu-hub) opened from the queue's 
 
 - **[Open in Corpus Reader](Corpus-Provider.md#op-open-in-reader)** — `quick: oir`
 - **[Follow the Queue in the Corpus Reader](Corpus-Provider.md#op-follow-queue)** — `quick: fqr`
-- **[Play the Passage in the Corpus Reader](Corpus-Provider.md#op-follow-queue)** — `quick: ppr`
+- **[Play the Passage in the Corpus Reader](Corpus-Provider.md#op-follow-queue)** — `Alt`/`Opt` + `Shift` + `P`, `quick: ppr`
 - **[Find Figure in Corpus](Corpus-Provider.md#op-find-figures)** — `quick: ffc`
 - **[Send Image to Corpus](Corpus-Provider.md#op-add-figure)** — `quick: sic`
 - **[Link Figure Mentions](Corpus-Provider.md#op-figure-mentions)** — `quick: lfm`
