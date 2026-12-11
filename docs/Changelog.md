@@ -2,7 +2,7 @@
 
 This page documents the major changes and improvements for each version of the Incremental RemNote plugin.
 
-## v1.0.308 - December 11th, 2026
+## v1.0.309 - December 11th, 2026
 
 ### ✨ New
 
@@ -14,11 +14,15 @@ This page documents the major changes and improvements for each version of the I
 
 **Read Aloud: fewer paid re-takes for notation**: The check that compares each Gemini take with its script took whisper's way of writing things for missing or added words: letters said one by one written as one acronym ("P A P" / "PAP"), figures read digit by digit ("zero oito zero zero" / "0800"), "ponto" or "point" inside a number ("3.3"), ordinals ("quinto" / "5º") and currency ("dólares" / "US$"). Such takes were redone and paid twice, and the audio carried a warning that was not true. These now count as the same words, and a take whose words all match may run longer (lists of acronyms and figures are read slowly). The thresholds for a sentence left out or made up are unchanged. In an audit of 24 takes still flagged after two rounds, all 24 had said every word.
 
+📖 [Read Aloud → Gemini's audio is checked](Read-Aloud.md#checked)
+
+## v1.0.308 - December 11th, 2026
+
+### 🐛 Fixed
+
 **Read Aloud: Gemini hears the stress marks again**: The `**words**` that mark stress in a script reached Gemini without their marks, so cloze answers were said flat. Gemini gets the marks again; Azure and ElevenLabs still read the bare words.
 
 **Local Media Bridge: escaped marks stay plain**: Text that escapes `\*`, `\_` or `` \` `` no longer opens or closes bold or italics when written into RemNote, and arrives without stray backslashes.
-
-📖 [Read Aloud → Gemini's audio is checked](Read-Aloud.md#checked)
 
 ## v1.0.307 - December 9th, 2026
 
