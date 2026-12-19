@@ -185,10 +185,22 @@ def spoken_as(lang: str) -> dict[str, str]:
     return table
 
 
+def _first_case(word: str) -> bool:
+    """A word whose first letter goes either way: a capital or small letter followed by a small one ("Euleriano",
+    "popa"), not an acronym ("IMO", "MSC.137(…)", "MN")."""
+    return len(word) > 1 and word[0].isalpha() and word[1].islower()
+
+
 def respell(lang: str, text: str) -> str:
-    """The text as the engine should get it in this language (see SPOKEN_AS)."""
+    """The text as the engine should get it in this language (see SPOKEN_AS). Case counts, except a word's first
+    letter (_first_case): "Euleriano" also respells "euleriano", the said form taking the same first letter
+    ("oileriano"; 2026-12-19, a card's "O método euleriano" was read as written)."""
     for word, said in sorted(spoken_as(lang).items(), key=lambda kv: -len(kv[0])):   # "MSC.1/Circ.1495(…)" first
-        text = re.sub(rf"(?<![\w-]){re.escape(word)}(?![\w-])", said, text)
+        if _first_case(word) and said:
+            pat = rf"(?<![\w-])[{re.escape(word[0].upper())}{re.escape(word[0].lower())}]{re.escape(word[1:])}(?![\w-])"
+            text = re.sub(pat, lambda m, s=said: (s[0].upper() if m.group(0)[0].isupper() else s[0].lower()) + s[1:], text)
+        else:
+            text = re.sub(rf"(?<![\w-]){re.escape(word)}(?![\w-])", said, text)
     return text
 
 
