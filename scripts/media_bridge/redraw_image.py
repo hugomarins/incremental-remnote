@@ -103,6 +103,10 @@ like a loop on a stem; ϕ (U+03D5, LaTeX \\phi) is a closed circle crossed by a 
 letter and write the character of its shape: the program draws each one in that shape whatever the font (a font may show \
 them otherwise in your render; trust the character, not that render). The same for θ (closed, with a bar) and ϑ (open, \
 cursive), ε (looped, like a reversed 3) and ϵ (lunate, like €), ρ and ϱ, π and ϖ.
+- A square root is drawn, never typed: ONE path for the sign and its bar together (M the start of the short tick L the \
+bottom of the V L the top of the long stroke L the end of the bar), the bar running at the printed height over exactly what \
+it covers, and the radicand as text from just after the sign to the end of the bar (size the text so that it fills it). \
+Never the character √, and never a bar drawn apart from the sign. A fraction bar is a line of its own, beside the root's.
 {extra}
 If the figure is a photograph, a shaded drawing, a map or anything else that lines, shapes and text cannot give back \
 faithfully, do not draw it: answer only NOT_REDRAWABLE: and the reason in a few words.
@@ -799,8 +803,17 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
             else:
                 one(child, node, here, moved or bool(child.get("transform")))
     walk(root, {}, False)
+    notes += typed_roots(root)
     notes += shaped_letters(root)
     return notes
+
+
+def typed_roots(root: ET.Element) -> list[str]:
+    """A label that types √ instead of drawing the root: told at the next round. A font's √ is short, and its bar, drawn
+    apart, never meets it (Fig. 89 of mesquita-ondas, 2026-12-20: four roots, every bar floating off its sign)."""
+    words = [re.sub(r"\s+", " ", "".join(t.itertext())).strip() for t in root.iter() if local(t.tag) == "text"]
+    return [f"the label \"{w}\" types the character √: draw that root as ONE path, sign and bar together, over its radicand, "
+            "and leave the √ out of the text" for w in words if "√" in w]
 
 
 # ------------------------------------------------- letters whose shape the font decides

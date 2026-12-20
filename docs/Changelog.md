@@ -8,6 +8,8 @@ This page documents the major changes and improvements for each version of the I
 
 **Redraw image as SVG with Claude: φ and ϕ as printed**: A redraw could show the wrong phi. The open, looped φ (`\varphi`) came out as ϕ (`\phi`, a circle crossed by a stroke), or the other way round, because fonts disagree on the two letters: Helvetica, the redraw's font, draws both crossed. A label holding either is now drawn as outlines in its own shape, the same on every screen, and Claude is told which character is which. Redraws already in your notes are not changed: redraw them again, or run `draw.py` in their Claude Diagrams folder.
 
+**Redraw image as SVG with Claude: square roots drawn whole**: A redraw could type the √ sign as a character and draw its bar as a separate line, so the bar floated beside the sign and missed the text under it. Claude is now asked to draw each root as one line, sign and bar together, over exactly what it covers; a redraw that still types √ is sent back to Claude in the correction round.
+
 📖 [Local Media Bridge → Redraw a diagram as SVG with Claude](Local-Media-Bridge.md#redraw)
 
 **Read aloud: respellings at the start of a sentence or inside one**: A word respelled in `tts.json` (`spokenAs`) is now respelled whether its first letter is a capital or not: "Euleriano" also covers "euleriano". Acronyms still match exactly. Restart the helper after updating.
