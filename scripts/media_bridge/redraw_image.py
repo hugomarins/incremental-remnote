@@ -93,6 +93,7 @@ Colours and widths as attributes (stroke, fill, stroke-width).
 the printed ink and smooths it. Use it for every curve and every long or slanted line. The ends must be right: they are kept. \
 Where lines run close together give data-snap="4" (how far it may look, in pixels; "1" means the default). Do not use it on a curve with a corner: split that at the corner.
 - Every curved line is drawn as a curve: give it data-snap, and enough points (one at each crest, trough and bend) that a smooth line through them has the printed shape, and ONE path from end to end: a crest or a trough is no corner, so never split a curve there (the pieces would meet in a point). Never leave a curve as straight pieces. Only a line that is printed as straight pieces (a broken line, a polygon's sides) keeps them: mark that one data-straight="1".
+- A line that runs across an axis, an edge or another line is ONE line, as printed: hatching across an axis, a streamline across a body's outline. Never draw it in a piece on each side: the pieces would not meet. Draw each hatch line from where it starts to where it stops, and draw the hatch lines parallel and evenly spaced as printed.
 - data-arrow="end" (or "start", or "both") on a line or a path: the program draws the arrow head, its tip at that end of the \
 line. data-head="length,width" is its size in pixels, measured in the figure; data-head-style="open" for a head of two \
 strokes, "triangle" for a plain triangle, else it is barbed. Never draw a head yourself where this serves. A line with \
