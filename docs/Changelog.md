@@ -10,6 +10,8 @@ This page documents the major changes and improvements for each version of the I
 
 **Redraw image as SVG with Claude: square roots drawn whole**: A redraw could type the √ sign as a character and draw its bar as a separate line, so the bar floated beside the sign and missed the text under it. Claude is now asked to draw each root as one line, sign and bar together, over exactly what it covers; a redraw that still types √ is sent back to Claude in the correction round.
 
+**Redraw image as SVG with Claude: curves drawn as curves**: A redraw could draw a curve as a chain of straight pieces, notch a wave at its crests, or let it jag between two printed lines of the same colour (a family of curves in one chart). Every curve is now smooth: it keeps to one printed line along its whole length, and where it cannot be laid on the print it is drawn smooth through Claude's points. Claude is also asked to draw each curve as one line, with a point at every crest and bend.
+
 📖 [Local Media Bridge → Redraw a diagram as SVG with Claude](Local-Media-Bridge.md#redraw)
 
 **Read aloud: respellings at the start of a sentence or inside one**: A word respelled in `tts.json` (`spokenAs`) is now respelled whether its first letter is a capital or not: "Euleriano" also covers "euleriano". Acronyms still match exactly. Restart the helper after updating.

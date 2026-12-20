@@ -11,7 +11,10 @@ the SVG comes back as text. The rounds share one conversation:
   2. This script finishes the SVG: what is not plain drawing is dropped (no scripts, links or embedded images); every
      line or curve marked `data-snap` is moved onto the ink of the original; every `data-arrow` gets its head. A line
      drawn in pieces (heads along it) is joined into one path first; a snapped curve is smoothed (a spline whose knots
-     follow its bends), so that the ink's wobbles and the pieces' joints leave no bumps or corners. A label holding
+     follow its bends), so that the ink's wobbles and the pieces' joints leave no bumps or corners. No curve is left in
+     straight pieces: where several printed lines of its colour are in reach the snap keeps to one of them along the whole
+     line, a snap that still wavers, or finds no ink, gives a smooth line through Claude's points, and so does a curve Claude
+     left unmarked (only data-straight="1" keeps a broken line's pieces). A label holding
      φ (\varphi, looped) or ϕ (\phi, crossed) is drawn as outlines from Arial or Times New Roman, which keep Unicode's
      shapes: Helvetica draws both crossed, Palatino swaps them.
   3. The SVG is rendered (Chrome headless) and compared with the original by upscale_image.py's check. Claude sees the
@@ -89,6 +92,7 @@ Colours and widths as attributes (stroke, fill, stroke-width).
 (M x,y L x,y L x,y …) within about 5 pixels of the printed line, in order, from one end to the other, and the program moves it onto \
 the printed ink and smooths it. Use it for every curve and every long or slanted line. The ends must be right: they are kept. \
 Where lines run close together give data-snap="4" (how far it may look, in pixels; "1" means the default). Do not use it on a curve with a corner: split that at the corner.
+- Every curved line is drawn as a curve: give it data-snap, and enough points (one at each crest, trough and bend) that a smooth line through them has the printed shape, and ONE path from end to end: a crest or a trough is no corner, so never split a curve there (the pieces would meet in a point). Never leave a curve as straight pieces. Only a line that is printed as straight pieces (a broken line, a polygon's sides) keeps them: mark that one data-straight="1".
 - data-arrow="end" (or "start", or "both") on a line or a path: the program draws the arrow head, its tip at that end of the \
 line. data-head="length,width" is its size in pixels, measured in the figure; data-head-style="open" for a head of two \
 strokes, "triangle" for a plain triangle, else it is barbed. Never draw a head yourself where this serves. A line with \
@@ -442,6 +446,7 @@ def ink_offsets(img: np.ndarray, p: np.ndarray, colour: np.ndarray, width: float
     off = np.sqrt(np.maximum((diff ** 2).sum(-1) - (proj * length) ** 2, 0)) / length
     ink = np.clip(proj, 0, 1) * np.clip(1 - off / 0.7, 0, 1) * (proj < 1.6)
     found = np.full(len(p), np.nan)
+    options: list[tuple[int, np.ndarray]] = []         # each point's lines of this colour in reach: their centres
     for i in range(len(p)):
         if length[i] < 35:                      # the line's colour is the background's here
             continue
@@ -449,15 +454,36 @@ def ink_offsets(img: np.ndarray, p: np.ndarray, colour: np.ndarray, width: float
         if not on.any():
             continue
         edges = np.flatnonzero(np.diff(np.r_[0, on.astype(int), 0]))
-        best = None
-        for a, b in edges.reshape(-1, 2):
-            if a == 0 or b == len(o) or (b - a) * 0.5 > 2 * width + 4:      # cut by the window, or not a line across
-                continue
-            c = (ink[i, a:b] * o[a:b]).sum() / ink[i, a:b].sum()
-            if best is None or abs(c - near[i]) < abs(best - near[i]):
-                best = c
-        if best is not None:
-            found[i] = best
+        cs = [(ink[i, a:b] * o[a:b]).sum() / ink[i, a:b].sum() for a, b in edges.reshape(-1, 2)
+              if not (a == 0 or b == len(o) or (b - a) * 0.5 > 2 * width + 4)]      # cut by the window, or not a line across
+        if cs:
+            options.append((i, np.array(cs)))
+    # Of several lines in reach, the one the line runs on: chosen along the whole line at once (the fewest and smallest
+    # jumps from point to point, then nearest to `near`), not point by point, which flips between two lines of one colour
+    # when the drawing runs between them (Fig. 105 of mesquita-ondas, 2026-12-20: a curve jagged from one to the other).
+    if options:
+        cost = [np.abs(options[0][1] - near[options[0][0]]) * TRACK_NEAR]
+        back = []
+        for (i, cs), (j, prev) in zip(options[1:], options[:-1]):
+            step = np.abs(cs[:, None] - prev[None, :]) + cost[-1][None, :]
+            k = step.argmin(1)
+            back.append(k)
+            cost.append(step[np.arange(len(cs)), k] + np.abs(cs - near[i]) * TRACK_NEAR)
+        k = int(cost[-1].argmin())
+        for n in range(len(options) - 1, -1, -1):
+            found[options[n][0]] = options[n][1][k]
+            if n:
+                k = int(back[n - 1][k])
+        # a short stretch after a jump, where only the other line was in reach (a line's ends, a narrow window): not
+        # this line, so left unknown and filled from its neighbours
+        at = np.array([i for i, _ in options])
+        cut = np.flatnonzero(np.abs(np.diff(found[at])) > 1.5 * width + 2) + 1
+        runs = np.split(np.arange(len(at)), cut)
+        if len(runs) > 1:
+            longest = max(len(r) for r in runs)
+            for r in runs:
+                if len(r) < min(8, longest):
+                    found[at[r]] = np.nan
     return found
 
 
@@ -474,6 +500,7 @@ def settle(d: np.ndarray, keep: float = 1.5) -> np.ndarray:
     return out
 
 
+TRACK_NEAR = 0.05                # how much being near the drawn line counts against a jump, choosing among lines in reach
 NOISE = 0.5                      # px: how much a scan's line wobbles about the line it prints
 
 
@@ -650,7 +677,7 @@ def join_pieces(root: ET.Element) -> int:
     return joined
 
 
-def smoothed(tck, knot: float, width: float):
+def smoothed(tck, knot: float, width: float, least: float = KNOT_LEAST):
     """The snapped spline again, as a least-squares spline whose knots follow the line's bends: `knot` pixels apart where
     it runs nearly straight, closer where it bends tightly (a fraction of the radius there). The snap follows the ink's
     every wobble (a crossing line, a letter, the scan): with few knots on the gentle stretches the bumps go, with more at
@@ -674,7 +701,7 @@ def smoothed(tck, knot: float, width: float):
         for _ in range(3):                  # each pass sees the bends a little sharper
             d1, d2 = spl(u, 1), spl(u, 2)
             bend = np.abs(d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / np.maximum(np.hypot(*d1.T), 1e-9) ** 3      # 1/radius, px
-            gap = np.clip(BEND / np.maximum(bend, 1e-9), KNOT_LEAST, knot)
+            gap = np.clip(BEND / np.maximum(bend, 1e-9), min(least, knot), knot)
             reach = np.r_[0, np.cumsum(np.diff(s) / ((gap[1:] + gap[:-1]) / 2))]      # how many knots up to here
             n = int(reach[-1])
             if n < 1:
@@ -684,6 +711,72 @@ def smoothed(tck, knot: float, width: float):
     except Exception:  # noqa: BLE001
         return tck
     return [spl.t, [spl.c[:, 0], spl.c[:, 1]], 3]
+
+
+GENTLE = 35.0                    # degrees: a polyline whose every turn is less than this is a curve drawn in pieces
+
+
+def through(p: np.ndarray):
+    """A smooth spline through the points themselves (centripetal, so that it does not overshoot between uneven points):
+    the curve Claude meant by them, when there is no printed ink to put it on."""
+    from scipy.interpolate import splprep
+    keep = np.r_[True, np.hypot(*np.diff(p, axis=0).T) > 0.5]
+    p = p[keep]
+    if len(p) < 3:
+        return None
+    u = np.r_[0, np.cumsum(np.sqrt(np.hypot(*np.diff(p, axis=0).T)))]
+    try:
+        return splprep(p.T, u=u / u[-1], s=0, k=min(3, len(p) - 1))[0]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def turns(p: np.ndarray) -> np.ndarray:
+    """The turn at each inner point of a polyline, in degrees."""
+    v = np.diff(p, axis=0)
+    v = v[np.hypot(*v.T) > 0.5]
+    if len(v) < 2:
+        return np.zeros(0)
+    a = np.unwrap(np.arctan2(v[:, 1], v[:, 0]))
+    return np.degrees(np.abs(np.diff(a)))
+
+
+def inflections(tck) -> int:
+    """How many times the curve changes the side it bends to, counting only bends tighter than a radius of its own
+    length that last over 3% of it: a ripple counts, the slight bow of a nearly straight stretch does not."""
+    from scipy.interpolate import splev
+    u = np.linspace(0, 1, 800)
+    p, d1, d2 = (np.array(splev(u, tck, der=k)).T for k in (0, 1, 2))
+    length = float(np.hypot(*np.diff(p, axis=0).T).sum())
+    if length < 1:
+        return 0
+    k = (d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]) / np.maximum(np.hypot(*d1.T), 1e-9) ** 3
+    sign = np.where(np.abs(k) > 1 / length, np.sign(k), 0)
+    runs, last, start = [], 0, 0
+    for i, v in enumerate(np.r_[sign, 0]):
+        if v != last:
+            if last and (i - start) >= 0.03 * len(u):
+                runs.append(last)
+            last, start = v, i
+    return sum(1 for a, b in zip(runs, runs[1:]) if a != b)
+
+
+def apart(a, b) -> float:
+    """How far the spline `a` gets from the spline `b` at most, in pixels."""
+    from scipy.interpolate import splev
+    from scipy.spatial import cKDTree
+    pa = np.array(splev(np.linspace(0, 1, 600), a)).T
+    pb = np.array(splev(np.linspace(0, 1, 4000), b)).T
+    return float(cKDTree(pb).query(pa)[0].max())
+
+
+def as_path(node, d: str):
+    """The element as a <path> with this outline (a <line> or <polyline> cannot hold a curve)."""
+    if local(node.tag) != "path":
+        for k in ("x1", "y1", "x2", "y2", "points"):
+            node.attrib.pop(k, None)
+        node.tag = f"{{{SVG}}}path"
+    node.set("d", d)
 
 
 def finish(root: ET.Element, img: np.ndarray) -> list[str]:
@@ -703,6 +796,10 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
         style = node.attrib.pop("data-head-style", "barbed")
         printed = rgb(node.attrib.pop("data-ink", None))          # drawn in another colour than the printed line's, as the user asked
         along_at = node.attrib.pop("data-arrows-along", None)     # heads along a line join_pieces made of pieces
+        pieces_meant = node.attrib.pop("data-straight", None)     # a polyline whose straight pieces are printed so
+        if not (want or arrow or along_at) and tag in ("path", "polyline") and not pieces_meant and not moved:
+            unmarked_curve(node, tag, above)
+            return
         if not (want or arrow or along_at) or tag not in ("line", "path", "polyline"):
             return
         if tag == "line":
@@ -725,12 +822,33 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
             if got is None and len(p) > 2 and reach < 2 * max(7.0, 0.011 * min(img.shape[:2])):     # drawn a little farther off
                 got, share = snap(img, p, colour if printed is None else printed, width, 2 * reach + width / 2, False)
             if got is None:
+                curve = through(p) if len(p) > 2 else None          # never left as straight pieces: a curve through its points
                 notes.append(f"the line {where(p)} in {ink} found no printed line of that colour under it (only {share:.0%} of it): "
-                             "its points or its colour are off")
+                             "its points or its colour are off" + ("; it is drawn as a smooth curve through your points, "
+                                                                   "not on the printed one" if curve is not None else ""))
+                if curve is not None:
+                    p = np.array(splev(np.linspace(0, 1, 200), curve)).T
             elif len(p) == 2:
                 p = got
             else:
-                curve = smoothed(got, knot, width)
+                # no ripple the drawing did not have: where the snap followed a neighbouring line or the scan's grain (a
+                # tail along an axis, a curve under another), the knots go farther apart until the bends are the drawing's
+                # (never farther from the ink than the line is wide: a ripple goes, a crest or a trough stays)
+                meant = through(p)
+                most = inflections(meant) if meant is not None else None
+                curve, spread = smoothed(got, knot, width), 1.0
+                while most is not None and spread < 8 and inflections(curve) > most:
+                    spread *= 1.6
+                    wider = smoothed(got, knot * spread, width, KNOT_LEAST * spread)
+                    if wider is got or apart(wider, got) > max(width, 3.0):
+                        break
+                    curve = wider
+                if most is not None and inflections(curve) > most + 1:
+                    # still waving between two lines of its colour (curves that meet and part, Fig. 105 of mesquita-ondas):
+                    # a smooth line through the drawing's own points is nearer the print than a wavy one on it
+                    curve = meant
+                    notes.append(f"the line {where(p)} in {ink} wavers between printed lines of its colour: it is drawn as a "
+                                 "smooth curve through your points; put a point at each of its bends, on its own line")
                 p = np.array(splev(np.linspace(0, 1, 200), curve)).T
         if along_at:
             line = np.array(splev(np.linspace(0, 1, 2000), curve)).T if curve is not None else along(p, 1.0)
@@ -769,7 +887,7 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
             if hi - lo > 0.5:
                 if curve is not None:
                     t = np.linspace(0, 1, 200)
-                    node.set("d", beziers(curve, np.interp(lo, s, t), np.interp(hi, s, t), hi - lo))
+                    as_path(node, beziers(curve, np.interp(lo, s, t), np.interp(hi, s, t), hi - lo))
                     curve = None
                     p = None
                 else:
@@ -784,7 +902,7 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
                 parent.remove(node)
                 return
         if curve is not None:
-            node.set("d", beziers(curve, 0, 1, float(np.hypot(*np.diff(p, axis=0).T).sum())))
+            as_path(node, beziers(curve, 0, 1, float(np.hypot(*np.diff(p, axis=0).T).sum())))
         elif p is not None and (ends or (want and len(p) == 2)):
             if tag == "line":
                 for k, v in zip(("x1", "y1", "x2", "y2"), p.ravel()):
@@ -794,8 +912,34 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
             else:
                 node.set("d", "M" + " L".join(f"{x:.1f},{y:.1f}" for x, y in p))
 
+    def unmarked_curve(node, tag, above):
+        """A path or polyline of several points with only gentle turns and no fill, not marked data-snap: a curve Claude
+        drew in straight pieces (Fig. 99 of mesquita-ondas, 2026-12-20). Drawn smooth through its points, and told."""
+        if (prop(node, "fill", above) or "black").strip() not in ("none", "transparent"):
+            return
+        if tag == "polyline":
+            v = [float(x) for x in re.findall(r"[-+]?[\d.]+", node.get("points") or "")]
+            p = np.array(v[:len(v) // 2 * 2]).reshape(-1, 2)
+        else:
+            d = node.get("d") or ""
+            if re.search(r"[^MLml\d\s,.eE+-]", d) or len(re.findall(r"[Mm]", d)) != 1:     # only one run of straight pieces
+                return
+            p = path_points(d)
+        if p is None or len(p) < 4:
+            return
+        t = turns(p)
+        if not len(t) or t.max() >= GENTLE or t.sum() < 10:
+            return
+        curve = through(p)
+        if curve is None:
+            return
+        as_path(node, beziers(curve, 0, 1, float(np.hypot(*np.diff(p, axis=0).T).sum())))
+        notes.append(f"the line {where(p)} in {prop(node, 'stroke', above)} is a curve drawn in straight pieces with no "
+                     "data-snap: it is drawn smooth through your points; give it data-snap so that it goes onto the printed "
+                     "line, or data-straight=\"1\" if its pieces are printed straight")
+
     def walk(node, above, moved):
-        here = {k: v for k in ("stroke", "stroke-width") if (v := prop(node, k, above))}
+        here = {k: v for k in ("stroke", "stroke-width", "fill") if (v := prop(node, k, above))}
         moved = moved or bool(node.get("transform"))
         for child in list(node):
             if len(child) and local(child.tag) != "text":
