@@ -150,6 +150,7 @@ It works like the [upscale](#upscale): it runs in the background (about a minute
 
 - Claude draws the figure over a coordinate grid, and the helper then moves each curve and long line onto the ink of the original. Claude sees the result compared with the original and corrects it, up to twice.
 - It is a **new drawing**: the letters have another font, and the check reads neither formulas nor Greek letters. Compare every label before you replace the image.
+- **φ and ϕ keep their shapes.** Fonts disagree on these two letters (Helvetica draws both with a straight stroke; some fonts swap them), so a label that holds one is drawn as outlines: φ (`\varphi`) open and looped, ϕ (`\phi`) a circle crossed by a stroke, the same on every screen. Such a label is no longer text you can edit in the SVG; its words are kept in its `data-text` attribute.
 - Claude says so when a figure cannot be redrawn faithfully, such as a photograph. Use the upscale there.
 
 ### Setup { #redraw-setup }

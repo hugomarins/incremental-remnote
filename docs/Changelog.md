@@ -2,6 +2,16 @@
 
 This page documents the major changes and improvements for each version of the Incremental RemNote plugin.
 
+## v1.0.317 - December 20th, 2026
+
+### 🐛 Fixed
+
+**Redraw image as SVG with Claude: φ and ϕ as printed**: A redraw could show the wrong phi. The open, looped φ (`\varphi`) came out as ϕ (`\phi`, a circle crossed by a stroke), or the other way round, because fonts disagree on the two letters: Helvetica, the redraw's font, draws both crossed. A label holding either is now drawn as outlines in its own shape, the same on every screen, and Claude is told which character is which. Redraws already in your notes are not changed: redraw them again, or run `draw.py` in their Claude Diagrams folder.
+
+📖 [Local Media Bridge → Redraw a diagram as SVG with Claude](Local-Media-Bridge.md#redraw)
+
+**Read aloud: respellings at the start of a sentence or inside one**: A word respelled in `tts.json` (`spokenAs`) is now respelled whether its first letter is a capital or not: "Euleriano" also covers "euleriano". Acronyms still match exactly.
+
 ## v1.0.316 - December 17th, 2026
 
 ### 🐛 Fixed
