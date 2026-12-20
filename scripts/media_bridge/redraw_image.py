@@ -11,7 +11,9 @@ the SVG comes back as text. The rounds share one conversation:
   2. This script finishes the SVG: what is not plain drawing is dropped (no scripts, links or embedded images); every
      line or curve marked `data-snap` is moved onto the ink of the original; every `data-arrow` gets its head. A line
      drawn in pieces (heads along it) is joined into one path first; a snapped curve is smoothed (a spline whose knots
-     follow its bends), so that the ink's wobbles and the pieces' joints leave no bumps or corners.
+     follow its bends), so that the ink's wobbles and the pieces' joints leave no bumps or corners. A label holding
+     φ (\varphi, looped) or ϕ (\phi, crossed) is drawn as outlines from Arial or Times New Roman, which keep Unicode's
+     shapes: Helvetica draws both crossed, Palatino swaps them.
   3. The SVG is rendered (Chrome headless) and compared with the original by upscale_image.py's check. Claude sees the
      render, the difference overlay and the changed regions, and answers OK or with a corrected SVG.
 
@@ -96,6 +98,11 @@ next starting at that point; the program joins them into one smooth line and put
 serifs; italic and bold as printed; font-size so that the letters have the printed height (a capital is about 0.72 of the \
 font-size). x and y are the start of the baseline; text-anchor="middle" for a centred label. A subscript or superscript is a \
 <tspan> with its own font-size and dy; bring dy back after it. Real characters (ψ, θ, ∞, ∇, ′), never LaTeX.
+- Phi has two shapes, and they are two characters: φ (U+03C6, LaTeX \\varphi) is the open, looped one, drawn in one stroke \
+like a loop on a stem; ϕ (U+03D5, LaTeX \\phi) is a closed circle crossed by a straight vertical stroke. Look at the printed \
+letter and write the character of its shape: the program draws each one in that shape whatever the font (a font may show \
+them otherwise in your render; trust the character, not that render). The same for θ (closed, with a bar) and ϑ (open, \
+cursive), ε (looped, like a reversed 3) and ϵ (lunate, like €), ρ and ϱ, π and ϖ.
 {extra}
 If the figure is a photograph, a shaded drawing, a map or anything else that lines, shapes and text cannot give back \
 faithfully, do not draw it: answer only NOT_REDRAWABLE: and the reason in a few words.
@@ -792,6 +799,187 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
             else:
                 one(child, node, here, moved or bool(child.get("transform")))
     walk(root, {}, False)
+    notes += shaped_letters(root)
+    return notes
+
+
+# ------------------------------------------------- letters whose shape the font decides
+# Unicode gives φ (U+03C6, LaTeX \varphi) the open, looped shape and ϕ (U+03D5, LaTeX \phi) the circle crossed by a straight
+# stroke, but fonts disagree: Helvetica Neue and Helvetica draw both crossed, Palatino and Symbol swap them. So a label that
+# holds one is drawn as outlines, its letters taken from a font that keeps Unicode's shapes (Arial, or Times New Roman for a
+# serif label): every screen then shows the letter the book printed (Fig. 61 of mesquita-ondas, 2026-12-20, came out with
+# the crossed phi where the book has the looped one). Arial has Helvetica's widths, so the label keeps its length.
+SHAPED = "\u03c6\u03d5"
+FONTS_DIR = Path(os.environ.get("REDRAW_FONTS_DIR", "/System/Library/Fonts/Supplemental"))
+FACES = {"sans": {"": "Arial.ttf", "b": "Arial Bold.ttf", "i": "Arial Italic.ttf", "bi": "Arial Bold Italic.ttf"},
+         "serif": {"": "Times New Roman.ttf", "b": "Times New Roman Bold.ttf", "i": "Times New Roman Italic.ttf",
+                   "bi": "Times New Roman Bold Italic.ttf"}}
+SAFE_FAMILY = {"sans": "Arial, 'Liberation Sans', Arimo, sans-serif", "serif": "'Times New Roman', 'Liberation Serif', Tinos, serif"}
+TEXT_PROPS = ("font-family", "font-size", "font-weight", "font-style", "text-anchor", "fill")
+_fonts: dict = {}
+
+
+def _face(kind: str, face: str):
+    if (kind, face) not in _fonts:
+        from fontTools.ttLib import TTFont
+        f = FONTS_DIR / FACES[kind][face]
+        _fonts[kind, face] = TTFont(str(f)) if f.exists() else None
+    return _fonts[kind, face]
+
+
+def _kind(family: str) -> str:
+    first = (family or "").split(",")[0].strip().strip("'\"").lower()
+    return "serif" if first == "serif" or any(w in first for w in ("times", "georgia", "palatino", "garamond", "stix", "cambria",
+                                                                    "computer modern", "latin modern")) else "sans"
+
+
+def _text_props(node, above: dict) -> dict:
+    return {**above, **{k: v for k in TEXT_PROPS if (v := prop(node, k, {}))}}
+
+
+def _outline_text(node, above: dict):
+    """The <text> `node` as a <g> of outlines, or None when its layout is more than this can follow (then nothing changes)."""
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.pens.transformPen import TransformPen
+    ntos = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")      # noqa: E731
+    unsure = ("rotate", "textLength", "lengthAdjust", "dominant-baseline", "alignment-baseline", "baseline-shift",
+              "letter-spacing", "word-spacing", "writing-mode", "font-variant")
+    one = lambda v: None if v is None else (float(v) if re.fullmatch(r"\s*[-+]?[\d.]+(?:px)?\s*", v) else False)  # noqa: E731
+
+    # the runs of text in order, each with its style and the moves before it
+    items: list = []
+
+    def runs(n, st):
+        if any(n.get(a) or prop(n, a, {}) for a in unsure):
+            raise ValueError
+        st = _text_props(n, st)
+        move = {k: one(n.get(k)) for k in ("x", "y", "dx", "dy")}
+        if any(v is False for v in move.values()):
+            raise ValueError
+        items.append(("move", move))
+        if n.text:
+            items.append(("text", n.text, st))
+        for c in n:
+            if local(c.tag) != "tspan":
+                raise ValueError
+            runs(c, st)
+            if c.tail:
+                items.append(("text", c.tail, st))
+
+    try:
+        runs(node, above)
+    except ValueError:
+        return None
+    # white space as SVG lays it out by default: runs of it are one space, none at the start or the end
+    texts = [i for i in items if i[0] == "text"]
+    prev_space = True
+    for k, it in enumerate(items):
+        if it[0] != "text":
+            continue
+        t = re.sub(r"\s+", " ", unicodedata.normalize("NFC", it[1]))
+        if prev_space and t.startswith(" "):
+            t = t[1:]
+        if t:
+            prev_space = t.endswith(" ")
+        items[k] = ("text", t, it[2])
+    if texts:
+        for k in range(len(items) - 1, -1, -1):
+            if items[k][0] == "text" and items[k][1]:
+                items[k] = ("text", items[k][1].rstrip(" "), items[k][2])
+                break
+
+    # the glyphs placed, chunk by chunk (an absolute x starts a chunk, which text-anchor places on its own)
+    x = y = 0.0
+    chunks: list = []           # [anchor, [(glyph set, glyph name, scale, x, y, fill)], width]
+    anchor = (above.get("text-anchor") or prop(node, "text-anchor", {}) or "start").strip()
+    for it in items:
+        if it[0] == "move":
+            m = it[1]
+            if m["x"] is not None:
+                x = m["x"]
+                chunks.append([anchor, [], x])
+            if m["y"] is not None:
+                y = m["y"]
+            x += m["dx"] or 0.0
+            y += m["dy"] or 0.0
+            continue
+        _, t, st = it
+        size = one(st.get("font-size") or "16")
+        if not size:
+            return None
+        face = ("b" if (st.get("font-weight") or "").strip() in ("bold", "bolder", "600", "700", "800", "900") else "") + \
+               ("i" if (st.get("font-style") or "").strip() in ("italic", "oblique") else "")
+        font = _face(_kind(st.get("font-family", "")), face)
+        if font is None:
+            return None
+        cmap, gs, hmtx = font.getBestCmap(), font.getGlyphSet(), font["hmtx"]
+        s = size / font["head"].unitsPerEm
+        if not chunks:
+            chunks.append([anchor, [], x])
+        for ch in t:
+            g = cmap.get(ord(ch))
+            if g is None:
+                return None
+            chunks[-1][1].append((gs, g, s, x, y, st.get("fill")))
+            x += hmtx[g][0] * s
+    if not any(c[1] for c in chunks):
+        return None
+
+    out = ET.Element(f"{{{SVG}}}g")
+    for k, v in node.attrib.items():          # what the label is drawn with stays; what lays it out is done here
+        if local(k) not in ("x", "y", "dx", "dy", "style", "text-anchor") and not local(k).startswith("font"):
+            out.set(k, v)
+    keep = {k: v for k in ("fill", "fill-opacity", "opacity", "stroke", "stroke-width")
+            if (v := prop(node, k, {})) is not None}
+    for k, v in keep.items():
+        out.set(k, v)
+    out.set("data-text", re.sub(r"\s+", " ", "".join(node.itertext())).strip())
+    out.set("aria-label", out.get("data-text"))
+    for a, glyphs, x0 in chunks:
+        if not glyphs:
+            continue
+        width = glyphs[-1][3] + glyphs[-1][0][glyphs[-1][1]].width * glyphs[-1][2] - x0
+        shift = {"middle": -width / 2, "end": -width}.get(a, 0.0)
+        by_fill: dict = {}
+        for gs, g, s, gx, gy, fill in glyphs:
+            pen = SVGPathPen(gs, ntos=ntos)
+            gs[g].draw(TransformPen(pen, (s, 0, 0, -s, gx + shift, gy)))
+            if pen.getCommands():
+                by_fill.setdefault(fill, []).append(pen.getCommands())
+        for fill, ds in by_fill.items():
+            p = ET.SubElement(out, f"{{{SVG}}}path", {"d": " ".join(ds)})
+            if fill and fill != keep.get("fill"):
+                p.set("fill", fill)
+    return out
+
+
+def shaped_letters(root: ET.Element) -> list[str]:
+    """Every label holding φ or ϕ drawn as outlines (see SHAPED). Where that cannot be done, the label at least gets a font
+    that keeps Unicode's shapes on most screens, and a note says so."""
+    notes: list[str] = []
+
+    def walk(node, above):
+        for i, child in enumerate(list(node)):
+            tag = local(child.tag)
+            if tag == "text":
+                if not any(c in SHAPED for c in "".join(child.itertext())):
+                    continue
+                st = {k: v for k, v in above.items() if k in TEXT_PROPS}
+                g = _outline_text(child, st)
+                if g is not None:
+                    g.tail = child.tail
+                    node.remove(child)
+                    node.insert(i, g)
+                else:
+                    kind = _kind(_text_props(child, above).get("font-family", ""))
+                    for n in child.iter():
+                        if n.get("font-family") or n is child:
+                            n.set("font-family", SAFE_FAMILY[kind])
+                    notes.append(f"the label \"{''.join(child.itertext()).strip()}\" holds φ or ϕ but could not be drawn as "
+                                 f"outlines: it is set in {SAFE_FAMILY[kind].split(',')[0]}, which shows them as Unicode has them")
+            elif tag in ("g", "svg"):
+                walk(child, _text_props(child, above))
+    walk(root, _text_props(root, {}))
     return notes
 
 
@@ -932,8 +1120,8 @@ DRAW = '''"""Builds {name}.svg and {name}.png again, from drawing.svg (the code 
 
 Change drawing.svg and run `python3 draw.py` in this folder. The steps are redraw_image.py's `finish` (Incremental
 RemNote, scripts/media_bridge): pieces of one line are joined, data-snap moves a curve onto the original's ink and smooths it,
-data-arrow draws its head. For a small
-change (a label, a colour) edit {name}.svg itself: its text is real text.
+data-arrow draws its head, a label holding φ or ϕ becomes outlines (fonts disagree on their shapes). For a small
+change (a label, a colour) edit {name}.svg itself: its text is real text, but for those labels (their words in data-text).
 """
 import json
 import shutil
