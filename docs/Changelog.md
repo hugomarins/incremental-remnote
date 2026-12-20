@@ -10,7 +10,7 @@ This page documents the major changes and improvements for each version of the I
 
 📖 [Local Media Bridge → Redraw a diagram as SVG with Claude](Local-Media-Bridge.md#redraw)
 
-**Read aloud: respellings at the start of a sentence or inside one**: A word respelled in `tts.json` (`spokenAs`) is now respelled whether its first letter is a capital or not: "Euleriano" also covers "euleriano". Acronyms still match exactly.
+**Read aloud: respellings at the start of a sentence or inside one**: A word respelled in `tts.json` (`spokenAs`) is now respelled whether its first letter is a capital or not: "Euleriano" also covers "euleriano". Acronyms still match exactly. Restart the helper after updating.
 
 ## v1.0.316 - December 17th, 2026
 
