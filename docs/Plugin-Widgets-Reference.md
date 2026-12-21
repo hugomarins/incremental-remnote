@@ -208,7 +208,7 @@ Both single-Rem popups link to each other, so a Rem that qualifies for two of th
 
 The Single History view is not read-only: a repetition log is only as useful as it is complete, and a good deal of studying happens away from RemNote — a paper read on a train, a chapter in the physical book, a lecture watched elsewhere. Both actions below work on active Incremental Rems *and* on dismissed Rems (where the history lives on the Dismissed powerup).
 
-**➕ Session** *(header button)* — records a study session after the fact. You give it a **date**, the **end time** of the session and the **total time** spent (hours + minutes), plus an optional note. The entry appears in the log with a **📖** indicator as an *external session*, and counts towards the Rem's **reps**, its **total time**, the [Study Dashboard](Study-Dashboard.md) and the scheduler's repetition count — exactly as an in-app editor review (⌨️) does.
+**➕ Session** *(header button)* — records a study session after the fact. You give it a **date**, the **end time** of the session and the **total time** spent (hours + minutes), plus an optional note. The entry appears in the log with a **📖** indicator as an *external session*, and counts towards the Rem's **reps**, its **total time**, the [Study Dashboard](Study-Dashboard.md) and the scheduler's repetition count — exactly as an in-app editor review (⌨️) does. The popup grows to show the whole form, however short the Rem's history is.
 
 ![Add external session button](assets/repetition-history-add-session-button.png){ width="400" }
 

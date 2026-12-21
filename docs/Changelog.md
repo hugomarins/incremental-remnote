@@ -2,6 +2,14 @@
 
 This page documents the major changes and improvements for each version of the Incremental RemNote plugin.
 
+## v1.0.318 - December 21st, 2026
+
+### 🐛 Fixed
+
+**Repetition History: the Add session form opens at its full height**: On a Rem with a short history, **➕ Session** (and **✏️ Edit** on a record) opened in a popup only as tall as the history, so you had to scroll to reach the note, the reschedule option and the buttons. The popup now grows to fit the whole form.
+
+📖 [Plugin Widgets Reference → Recording and correcting records](Plugin-Widgets-Reference.md#recording-and-correcting-records)
+
 ## v1.0.317 - December 20th, 2026
 
 ### 🐛 Fixed
