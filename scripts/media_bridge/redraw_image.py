@@ -1365,23 +1365,56 @@ def fitted_labels(root: ET.Element, img: np.ndarray) -> int:
         new_x = new_start + {"middle": adv * ratio / 2, "end": adv * ratio}.get(a, 0.0)
         if abs(new_x - x) > 0.6 * size:       # the print puts it elsewhere: not sure the ink is its own
             return False
+        # never set into another label's place: ink there is that label's (the VL/ν fraction 16 px past "Reynolds Number",
+        # Fig. 3 of pna-resist, 2026-12-21, was taken for a word of it, and the words were stretched over the fraction)
+        top, bottom = y - 0.8 * size, y + 0.3 * size
+        for b in boxes:
+            if b[0] is node or min(bottom, b[4]) - max(top, b[3]) < 0.25 * min(bottom - top, b[4] - b[3]):
+                continue                    # a label above or below (the next line of a stack) is no neighbour
+            if min(p1, b[2]) - max(p0, b[1]) > max(0.0, min(e1, b[2]) - max(e0, b[1])) + 2:
+                return False
         node.set("x", f"{new_x:.1f}")
         node.set("textLength", f"{adv * ratio:.1f}")
         node.set("lengthAdjust", "spacingAndGlyphs")
         return True
 
-    def walk(node, above):
-        nonlocal done
+    def placed(node, above):
+        """Where a label's ink will be: (node, left, right, top, bottom), or None when its layout is more than this can follow."""
+        if node.get("transform"):
+            return None
+        chunks = _layout(node, above)
+        if not chunks:
+            return None
+        size = num(_text_props(node, above).get("font-size"), 16.0)
+        xs, ys = [], []
+        for ch in chunks:
+            span = _ink_span(ch) if ch[1] else None
+            if span is None:
+                continue
+            lo, hi, adv, _gap = span
+            start = ch[2] - {"middle": adv / 2, "end": adv}.get(ch[0], 0.0)
+            xs += [start + lo, start + hi]
+            ys += [g[4] for g in ch[1]]
+        return (node, min(xs), max(xs), min(ys) - 0.8 * size, max(ys) + 0.3 * size) if xs else None
+
+    def walk(node, above, act, moved=False):
         for child in list(node):
             tag = local(child.tag)
             if tag == "text":
                 try:
-                    done += fit(child, {k: v for k, v in above.items() if k in TEXT_PROPS})
-                except Exception:       # a label this cannot follow keeps its width
+                    act(child, {k: v for k, v in above.items() if k in TEXT_PROPS}, moved)
+                except Exception:       # a label this cannot follow keeps its width (and has no place for the others)
                     pass
             elif tag in ("g", "svg", "a"):
-                walk(child, _text_props(child, above))
-    walk(root, _text_props(root, {}))
+                walk(child, _text_props(child, above), act, moved or bool(child.get("transform")))
+
+    boxes: list = []                    # every label's place as laid out, before any is fitted (one in a moved group is elsewhere)
+    walk(root, _text_props(root, {}), lambda n, st, moved: None if moved else boxes.append(b) if (b := placed(n, st)) else None)
+
+    def fit_one(n, st, _moved):
+        nonlocal done
+        done += fit(n, st)
+    walk(root, _text_props(root, {}), fit_one)
     return done
 
 
