@@ -12,8 +12,10 @@ the SVG comes back as text. The rounds share one conversation:
      line or curve marked `data-snap` is moved onto the ink of the original; every `data-arrow` gets its head. A line
      drawn in pieces (heads along it) is joined into one path first; a snapped curve is smoothed (a spline whose knots
      follow its bends), so that the ink's wobbles and the pieces' joints leave no bumps or corners. No curve is left in
-     straight pieces: where several printed lines of its colour are in reach the snap keeps to one of them along the whole
-     line, a snap that still wavers, or finds no ink, gives a smooth line through Claude's points, and so does a curve Claude
+     straight pieces: a line's ink is told from that of the drawing's other line colours (two curves of like colour, gold
+     beside orange), where several printed lines of its colour are in reach the snap keeps to one of them along the whole
+     line, its ends keep its course where they meet a frame or other curves, a snap that still wavers, or finds no ink,
+     gives a smooth line through Claude's points, and so does a curve Claude
      left unmarked (only data-straight="1" keeps a broken line's pieces). A label holding
      φ (\varphi, looped) or ϕ (\phi, crossed) is drawn as outlines from Arial or Times New Roman, which keep Unicode's
      shapes: Helvetica draws both crossed, Palatino swaps them.
@@ -430,9 +432,11 @@ def tight(p: np.ndarray, width: float) -> np.ndarray:
     return turn * 2 * max(width, 2.0) > 1
 
 
-def ink_offsets(img: np.ndarray, p: np.ndarray, colour: np.ndarray, width: float, reach: float, near: np.ndarray) -> np.ndarray:
+def ink_offsets(img: np.ndarray, p: np.ndarray, colour: np.ndarray, width: float, reach: float, near: np.ndarray,
+                rivals: np.ndarray | None = None) -> np.ndarray:
     """For each point, how far along its normal the centre of a line of this colour lies (nan: none found there).
-    Of several lines in reach, the one nearest to `near`."""
+    Of several lines in reach, the one nearest to `near`. `rivals`: the drawing's other line colours; a pixel clearly
+    nearer one of them in hue than this colour is not this line's ink (two curves of like colour, Fig. 78 of mesquita-ondas)."""
     from scipy.ndimage import map_coordinates
     n = normals(p)
     o = np.arange(-reach, reach + 0.01, 0.5)
@@ -446,6 +450,19 @@ def ink_offsets(img: np.ndarray, p: np.ndarray, colour: np.ndarray, width: float
     proj = (diff * axis).sum(-1) / length ** 2
     off = np.sqrt(np.maximum((diff ** 2).sum(-1) - (proj * length) ** 2, 0)) / length
     ink = np.clip(proj, 0, 1) * np.clip(1 - off / 0.7, 0, 1) * (proj < 1.6)
+    if rivals is not None and len(rivals):
+        # how far each pixel is from the blends of the background with this colour, and with each rival: a pixel goes to the
+        # nearest, a faint edge as much as a full one (its hue is what counts, not its lightness)
+        mine = np.sqrt(((diff - np.clip(proj, 0, 1.6)[..., None] * axis) ** 2).sum(-1))     # it may print stronger (as above)
+        for d in rivals:
+            ax = d - bg
+            ln2 = np.maximum((ax ** 2).sum(-1), 1e-6)
+            cos = (ax * axis).sum(-1) / np.sqrt(ln2) / length
+            if np.median(cos) > RIVAL_COS:      # the same hue, only stronger or fainter (two greys): no telling them apart
+                continue
+            t = np.clip((diff * ax).sum(-1) / ln2, 0, 1)
+            theirs = np.sqrt(((diff - t[..., None] * ax) ** 2).sum(-1))
+            ink = ink * (mine <= theirs + RIVAL_MARGIN)
     found = np.full(len(p), np.nan)
     options: list[tuple[int, np.ndarray]] = []         # each point's lines of this colour in reach: their centres
     for i in range(len(p)):
@@ -505,7 +522,28 @@ TRACK_NEAR = 0.05                # how much being near the drawn line counts aga
 NOISE = 0.5                      # px: how much a scan's line wobbles about the line it prints
 
 
-def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, straight: bool):
+def steady_ends(d: np.ndarray, width: float, step: float = 3.0) -> np.ndarray:
+    """A line's last few samples, where it meets a frame, a legend or the other curves of a chart, find their ink: held on
+    the course the line had just before (a straight run of its offsets), when they leave it by more than the line is wide
+    (the end bent into a hook, Fig. 78 of mesquita-ondas)."""
+    k = max(3, int(np.ceil((2 * width + 6) / step)))
+    if len(d) < 4 * k:
+        return d
+    d = d.copy()
+    i = np.arange(len(d))
+    for tip, before in ((i[:k], i[k:3 * k]), (i[-k:], i[-3 * k:-k])):
+        known = before[~np.isnan(d[before])]
+        if len(known) < k:
+            continue
+        a, b = np.polyfit(known, d[known], 1)
+        course = a * tip + b
+        seen = ~np.isnan(d[tip])
+        if np.any(np.abs(d[tip][seen] - course[seen]) > max(width, 2.0)):
+            d[tip] = course
+    return d
+
+
+def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, straight: bool, rivals: np.ndarray | None = None):
     """The rough points moved onto the printed line. Returns (points or spline, share of it found)."""
     from scipy.interpolate import splev, splprep
     if not straight and len(p) > 3:             # through the points as a curve: across a zigzag, the way to look jumps at a crest
@@ -517,7 +555,9 @@ def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, str
     if len(q) < 6:
         return None, 0.0
     i = np.arange(len(q))
-    d = settle(ink_offsets(img, q, colour, width, reach, np.zeros(len(q))), 3.0)
+    d = settle(ink_offsets(img, q, colour, width, reach, np.zeros(len(q)), rivals), 3.0)
+    if not straight:
+        d = steady_ends(d, width)
     ok = ~np.isnan(d)
     if ok.mean() < 0.35:
         return None, float(ok.mean())
@@ -535,7 +575,7 @@ def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, str
         if look:
             q = along(np.array(splev(np.linspace(0, 1, 4 * len(q)), tck)).T, 3.0)
             i = np.arange(len(q))
-            d = settle(ink_offsets(img, q, colour, width, min(reach, 2 * width + 4), np.zeros(len(q))), 1.5)
+            d = steady_ends(settle(ink_offsets(img, q, colour, width, min(reach, 2 * width + 4), np.zeros(len(q)), rivals), 1.5), width)
             ok = ~np.isnan(d)
             if ok.mean() < 0.35:
                 return None, float(ok.mean())
@@ -780,6 +820,11 @@ def as_path(node, d: str):
     node.set("d", d)
 
 
+RIVAL_COS = float(np.cos(np.radians(4.0)))     # a rival colour must differ in hue by this much from the line's own
+RIVAL_MARGIN = 6.0               # a pixel goes to a rival only when it is clearly nearer it (colour levels)
+SAME_COLOUR = 8.0                # two drawn colours nearer than this are one
+
+
 def finish(root: ET.Element, img: np.ndarray) -> list[str]:
     """data-snap and data-arrow carried out, in place. Returns what could not be done, for the next round."""
     from scipy.interpolate import splev
@@ -789,6 +834,27 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
 
     def where(p) -> str:
         return f"({p[0][0]:.0f},{p[0][1]:.0f})–({p[-1][0]:.0f},{p[-1][1]:.0f})"
+
+    # the drawing's line colours, gathered before any line is moved: a line's ink is told from its neighbours' by them
+    drawn: list[np.ndarray] = []
+
+    def gather(node, above):
+        here = {k: v for k in ("stroke", "stroke-width", "fill") if (v := prop(node, k, above))}
+        for child in list(node):
+            if len(child) and local(child.tag) != "text":
+                gather(child, here)
+            elif local(child.tag) != "text":    # a fill is an area and a label too small: no line the snap could follow
+                for c in (rgb(prop(child, "stroke", here)), rgb(child.get("data-ink"))):
+                    if c is not None and all(np.sqrt(((c - d) ** 2).sum()) >= SAME_COLOUR for d in drawn):
+                        drawn.append(c)
+    gather(root, {})
+
+    def rivals_of(c):
+        """The drawing's other line colours, which this line's ink is told from (none of its own colour)."""
+        if c is None:
+            return None
+        others = [d for d in drawn if np.sqrt(((c - d) ** 2).sum()) >= SAME_COLOUR]
+        return np.array(others) if others else None
 
     def one(node, parent, above, moved):
         tag = local(node.tag)
@@ -819,9 +885,19 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
         if want and not moved and colour is not None:
             reach = num(want, 1)
             reach = reach if reach > 1.5 else max(7.0, 0.011 * min(img.shape[:2]))
-            got, share = snap(img, p, colour if printed is None else printed, width, reach + width / 2, len(p) == 2)
-            if got is None and len(p) > 2 and reach < 2 * max(7.0, 0.011 * min(img.shape[:2])):     # drawn a little farther off
-                got, share = snap(img, p, colour if printed is None else printed, width, 2 * reach + width / 2, False)
+            look = colour if printed is None else printed
+            wide = 2 * max(7.0, 0.011 * min(img.shape[:2]))
+            # with the other colours told apart first; then without (Claude's colour may be farther from the print's hue
+            # than a neighbour's is); each time a wider look too, for a line drawn farther off than it said
+            for rivals in (rivals_of(look), None):
+                got, share = snap(img, p, look, width, reach + width / 2, len(p) == 2, rivals)
+                if got is None and len(p) > 2 and reach < wide:      # twice as far, and as far as a careless drawing goes:
+                    tries = [snap(img, p, look, width, far + width / 2, False, rivals)      # the one that finds more of it
+                             for far in sorted({2 * reach, max(2 * reach, wide)})]
+                    found = [t for t in tries if t[0] is not None]
+                    got, share = max(found, key=lambda t: t[1]) if found else max(tries, key=lambda t: t[1])
+                if got is not None or rivals is None:
+                    break
             if got is None:
                 curve = through(p) if len(p) > 2 else None          # never left as straight pieces: a curve through its points
                 notes.append(f"the line {where(p)} in {ink} found no printed line of that colour under it (only {share:.0%} of it): "
