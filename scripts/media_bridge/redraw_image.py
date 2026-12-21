@@ -16,7 +16,8 @@ the SVG comes back as text. The rounds share one conversation:
      beside orange), where several printed lines of its colour are in reach the snap keeps to one of them along the whole
      line, its ends keep its course where they meet a frame or other curves, a snap that still wavers, or finds no ink,
      gives a smooth line through Claude's points, and so does a curve Claude
-     left unmarked (only data-straight="1" keeps a broken line's pieces). A label holding
+     left unmarked (only data-straight="1" keeps a broken line's pieces). A long label is set at its printed width
+     (textLength), where the book's face runs narrower or wider than Helvetica or Times. A label holding
      φ (\varphi, looped) or ϕ (\phi, crossed) is drawn as outlines from Arial or Times New Roman, which keep Unicode's
      shapes: Helvetica draws both crossed, Palatino swaps them.
   3. The SVG is rendered (Chrome headless) and compared with the original by upscale_image.py's check. Claude sees the
@@ -1068,6 +1069,7 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
     walk(root, {}, False)
     notes += typed_roots(root)
     notes += shaped_letters(root)
+    fitted_labels(root, img)
     return notes
 
 
@@ -1113,11 +1115,10 @@ def _text_props(node, above: dict) -> dict:
     return {**above, **{k: v for k in TEXT_PROPS if (v := prop(node, k, {}))}}
 
 
-def _outline_text(node, above: dict):
-    """The <text> `node` as a <g> of outlines, or None when its layout is more than this can follow (then nothing changes)."""
-    from fontTools.pens.svgPathPen import SVGPathPen
-    from fontTools.pens.transformPen import TransformPen
-    ntos = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")      # noqa: E731
+def _layout(node, above: dict):
+    """The <text> `node`'s glyphs placed as SVG lays them out with the bundled faces (Arial has Helvetica's widths, Times New
+    Roman Times'): a list of chunks [anchor, [(glyph set, glyph name, scale, x, y, fill)], x0], an absolute x starting a
+    chunk that text-anchor places on its own. None when its layout is more than this can follow."""
     unsure = ("rotate", "textLength", "lengthAdjust", "dominant-baseline", "alignment-baseline", "baseline-shift",
               "letter-spacing", "word-spacing", "writing-mode", "font-variant")
     one = lambda v: None if v is None else (float(v) if re.fullmatch(r"\s*[-+]?[\d.]+(?:px)?\s*", v) else False)  # noqa: E731
@@ -1167,7 +1168,7 @@ def _outline_text(node, above: dict):
     # the glyphs placed, chunk by chunk (an absolute x starts a chunk, which text-anchor places on its own)
     x = y = 0.0
     chunks: list = []           # [anchor, [(glyph set, glyph name, scale, x, y, fill)], width]
-    anchor = (above.get("text-anchor") or prop(node, "text-anchor", {}) or "start").strip()
+    anchor = (prop(node, "text-anchor", {}) or above.get("text-anchor") or "start").strip()
     for it in items:
         if it[0] == "move":
             m = it[1]
@@ -1199,6 +1200,17 @@ def _outline_text(node, above: dict):
             chunks[-1][1].append((gs, g, s, x, y, st.get("fill")))
             x += hmtx[g][0] * s
     if not any(c[1] for c in chunks):
+        return None
+    return chunks
+
+
+def _outline_text(node, above: dict):
+    """The <text> `node` as a <g> of outlines, or None when its layout is more than this can follow (then nothing changes)."""
+    from fontTools.pens.svgPathPen import SVGPathPen
+    from fontTools.pens.transformPen import TransformPen
+    ntos = lambda v: f"{v:.2f}".rstrip("0").rstrip(".")      # noqa: E731
+    chunks = _layout(node, above)
+    if chunks is None:
         return None
 
     out = ET.Element(f"{{{SVG}}}g")
@@ -1257,6 +1269,120 @@ def shaped_letters(root: ET.Element) -> list[str]:
                 walk(child, _text_props(child, above))
     walk(root, _text_props(root, {}))
     return notes
+
+
+FIT_LEAST = 2.5                  # ems: a label at least this long is set at its printed width (a short one is left as it is)
+FIT_OFF = 0.05                   # a label this much wider or narrower than its print is fitted
+FIT_MOST = 0.25                  # more than this off, the ink found is not the label's: left as it is
+
+
+def _ink_span(chunk) -> tuple[float, float, float, float] | None:
+    """A chunk's ink from its pen start, as laid out: (left, right, advance, widest gap between its glyphs' ink)."""
+    from fontTools.pens.boundsPen import BoundsPen
+    _, glyphs, x0 = chunk
+    spans = []
+    for gs, g, sc, gx, _gy, _f in glyphs:
+        pen = BoundsPen(gs)
+        gs[g].draw(pen)
+        if pen.bounds:
+            spans.append((gx - x0 + pen.bounds[0] * sc, gx - x0 + pen.bounds[2] * sc))
+    if not spans:
+        return None
+    spans.sort()
+    gap, reach = 0.0, spans[0][1]
+    for a, b in spans[1:]:
+        gap, reach = max(gap, a - reach), max(reach, b)
+    lo, hi = spans[0][0], reach
+    gs, g, sc, gx, _gy, _f = glyphs[-1]
+    adv = gx + gs[g].width * sc - x0
+    return (float(lo), float(hi), float(adv), float(gap)) if hi > lo and adv > 0 else None
+
+
+def fitted_labels(root: ET.Element, img: np.ndarray) -> int:
+    """A long label set at its printed width. Claude sets text in Helvetica or Times, which run wider or narrower than the
+    book's faces (a condensed sans): a formula came out 10% wider than printed and slid out from under the brackets over it
+    (Fig. 91 of mesquita-ondas, 2026-12-20). Each label of one line is laid out as the browser will show it, its printed ink
+    (the pixels of its colour, in its line, at its place) measured, and where the two differ by more than FIT_OFF the label
+    gets textLength (glyphs and spacing squeezed or stretched together, the height kept) and its x moves by the little the
+    print says. Left as it is when the ink found is in doubt: too far off, too short a label, a colour too near the paper's."""
+    h, w = img.shape[:2]
+    done = 0
+
+    def fit(node, above) -> bool:
+        if node.get("transform") or node.get("textLength") or node.get("rotate") or node.get("x") is None:
+            return False
+        chunks = _layout(node, above)
+        if not chunks or len(chunks) != 1 or not chunks[0][1]:
+            return False
+        span = _ink_span(chunks[0])
+        st = _text_props(node, above)
+        size = num(st.get("font-size"), 16.0)
+        colour = rgb(st.get("fill") or "#000000")
+        if span is None or colour is None or size < 6:
+            return False
+        lo, hi, adv, gap = span
+        a = chunks[0][0]
+        x = num(node.get("x"))
+        start = x - {"middle": adv / 2, "end": adv}.get(a, 0.0)
+        e0, e1 = start + lo, start + hi
+        ew = e1 - e0
+        if ew < FIT_LEAST * size:
+            return False
+        y = num(node.get("y"))
+        r0, r1 = int(max(0, y - 0.8 * size)), int(min(h, y + 0.3 * size))
+        c0, c1 = int(max(0, e0 - 0.35 * ew - size)), int(min(w, e1 + 0.35 * ew + size))
+        if r1 - r0 < 4 or c1 - c0 < 8:
+            return False
+        band = img[r0:r1, c0:c1, :3]
+        bg = np.median(band.reshape(-1, 3), axis=0)
+        axis = colour - bg
+        length = float(np.sqrt((axis * axis).sum()))
+        if length < 60:                       # the label's colour too near its ground's: its ink cannot be told
+            return False
+        diff = band - bg
+        t = (diff * axis).sum(-1) / length ** 2
+        off = np.sqrt(((diff - np.clip(t, 0, 1)[..., None] * axis) ** 2).sum(-1))
+        ink = (t > 0.45) & (off < 0.35 * length)
+        # a column whose own ground is not the label's (past the end of the bar it is set on) holds none of its ink
+        ground = np.sqrt(((np.median(band, axis=0) - bg) ** 2).sum(-1)) < 0.35 * length
+        cols = np.nonzero((ink.sum(0) >= 1) & ground)[0]
+        if not len(cols):
+            return False
+        # its words apart by no more than its widest space (wider in print around = and +: Fig. 91's formula)
+        groups = np.split(cols, np.nonzero(np.diff(cols) > max(3.0, 0.45 * size, 2.0 * gap))[0] + 1)
+        # every word over the label's own place (a word space wider in print than in Helvetica keeps its word in)
+        mine = [g for g in groups if g[-1] + c0 + 1 > e0 + 0.1 * size and g[0] + c0 < e1 - 0.1 * size]
+        if not mine:
+            return False
+        p0, p1 = mine[0][0] + c0, mine[-1][-1] + c0 + 1
+        pw = p1 - p0
+        if min(p1, e1) - max(p0, e0) < 0.6 * min(pw, ew):
+            return False
+        ratio = pw / ew
+        if abs(ratio - 1) > FIT_MOST or abs(ratio - 1) < FIT_OFF or abs(pw - ew) < max(4.0, 0.25 * size):
+            return False
+        new_start = p0 - lo * ratio
+        new_x = new_start + {"middle": adv * ratio / 2, "end": adv * ratio}.get(a, 0.0)
+        if abs(new_x - x) > 0.6 * size:       # the print puts it elsewhere: not sure the ink is its own
+            return False
+        node.set("x", f"{new_x:.1f}")
+        node.set("textLength", f"{adv * ratio:.1f}")
+        node.set("lengthAdjust", "spacingAndGlyphs")
+        return True
+
+    def walk(node, above):
+        nonlocal done
+        for child in list(node):
+            tag = local(child.tag)
+            if tag == "text":
+                try:
+                    done += fit(child, {k: v for k, v in above.items() if k in TEXT_PROPS})
+                except Exception:       # a label this cannot follow keeps its width
+                    pass
+            elif tag in ("g", "svg", "a"):
+                walk(child, _text_props(child, above))
+    walk(root, _text_props(root, {}))
+    return done
 
 
 # ---------------------------------------------------------------- render
