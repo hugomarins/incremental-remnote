@@ -93,9 +93,14 @@ Colours and widths as attributes (stroke, fill, stroke-width).
 - data-snap="1" on a line, or on a path that is ONE smooth open curve drawn with a stroke: give 6 to 15 points of it \
 (M x,y L x,y L x,y …) within about 5 pixels of the printed line, in order, from one end to the other, and the program moves it onto \
 the printed ink and smooths it. Use it for every curve and every long or slanted line. The ends must be right: they are kept. \
-Where lines run close together give data-snap="4" (how far it may look, in pixels; "1" means the default). Do not use it on a curve with a corner: split that at the corner.
+Where lines run close together give data-snap="4" (how far it may look, in pixels; "1" means the default). A circle's or an ellipse's arc (A) may be snapped too. Do not use it on a curve with a corner: split that at the corner.
 - Every curved line is drawn as a curve: give it data-snap, and enough points (one at each crest, trough and bend) that a smooth line through them has the printed shape, and ONE path from end to end: a crest or a trough is no corner, so never split a curve there (the pieces would meet in a point). Never leave a curve as straight pieces. Only a line that is printed as straight pieces (a broken line, a polygon's sides) keeps them: mark that one data-straight="1".
 - A line that runs across an axis, an edge or another line is ONE line, as printed: hatching across an axis, a streamline across a body's outline. Never draw it in a piece on each side: the pieces would not meet. Draw each hatch line from where it starts to where it stops, and draw the hatch lines parallel and evenly spaced as printed.
+- A right-angle mark is two short sides, an L, set in the corner between the two lines that meet at a right angle: one \
+end on each line, its corner away from where they cross, as large as printed (measure it). Never a box beside the lines.
+- A small picture in a figure (a ship, a buoy, a person, an instrument) is drawn with its printed outline: the parts that \
+make it what it is (a ship's hull with its sheer, stern and raked bow, its house, masts and funnel), in their printed \
+places and proportions, at its printed tilt. Never a plain box or slab in its place.
 - data-arrow="end" (or "start", or "both") on a line or a path: the program draws the arrow head, its tip at that end of the \
 line. data-head="length,width" is its size in pixels, measured in the figure; data-head-style="open" for a head of two \
 strokes, "triangle" for a plain triangle, else it is barbed. Never draw a head yourself where this serves. A line with \
@@ -357,12 +362,44 @@ def num(v, default: float = 0.0) -> float:
 
 
 # ---------------------------------------------------------------- geometry
-def path_points(d: str) -> np.ndarray | None:
-    """One open subpath as points, curves sampled. None: more than one subpath, closed, or with arcs."""
+def arc_points(cur: np.ndarray, rx: float, ry: float, rot: float, large: bool, sweep: bool, end: np.ndarray) -> np.ndarray:
+    """An SVG elliptical arc (A rx ry rotation large-arc sweep x y) from `cur` as points, about every 4 px, `cur` left out
+    (the SVG spec's conversion to a centre, F.6.5; radii too small for the two ends are scaled up as there)."""
+    rx, ry = abs(rx), abs(ry)
+    if rx < 1e-9 or ry < 1e-9 or np.hypot(*(end - cur)) < 1e-9:
+        return end[None]
+    c, s = np.cos(np.radians(rot)), np.sin(np.radians(rot))
+    h = (cur - end) / 2
+    x1, y1 = c * h[0] + s * h[1], -s * h[0] + c * h[1]
+    lam = x1 ** 2 / rx ** 2 + y1 ** 2 / ry ** 2
+    if lam > 1:
+        rx, ry = rx * np.sqrt(lam), ry * np.sqrt(lam)
+    num_ = rx ** 2 * ry ** 2 - rx ** 2 * y1 ** 2 - ry ** 2 * x1 ** 2
+    k = np.sqrt(max(num_, 0.0) / (rx ** 2 * y1 ** 2 + ry ** 2 * x1 ** 2)) * (-1 if large == sweep else 1)
+    cx1, cy1 = k * rx * y1 / ry, -k * ry * x1 / rx
+    mid = (cur + end) / 2
+    centre = np.array([c * cx1 - s * cy1, s * cx1 + c * cy1]) + mid
+    t1 = np.arctan2((y1 - cy1) / ry, (x1 - cx1) / rx)
+    t2 = np.arctan2((-y1 - cy1) / ry, (-x1 - cx1) / rx)
+    dt = t2 - t1
+    if sweep and dt < 0:
+        dt += 2 * np.pi
+    elif not sweep and dt > 0:
+        dt -= 2 * np.pi
+    n = int(np.clip(np.ceil(abs(dt) * max(rx, ry) / 4), 4, 720))
+    t = t1 + dt * np.linspace(0, 1, n + 1)[1:]
+    ex, ey = rx * np.cos(t), ry * np.sin(t)
+    out = np.c_[c * ex - s * ey, s * ex + c * ey] + centre
+    out[-1] = end
+    return out
+
+
+def path_points(d: str, arcs: bool = True) -> np.ndarray | None:
+    """One open subpath as points, curves and arcs sampled. None: more than one subpath, closed, or (arcs=False) with arcs."""
     toks = re.findall(r"[A-Za-z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?", d or "")
     pts: list[np.ndarray] = []
     i, cmd, cur, ctrl = 0, "", np.zeros(2), None
-    size = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2}
+    size = {"M": 2, "L": 2, "H": 1, "V": 1, "C": 6, "S": 4, "Q": 4, "T": 2, **({"A": 7} if arcs else {})}
 
     def bez(*p):
         t = np.linspace(0, 1, 17)[1:, None]
@@ -382,6 +419,11 @@ def path_points(d: str) -> np.ndarray | None:
         a = np.array([float(t) for t in toks[i:i + n]])
         i += n
         rel = cmd.islower()
+        if up == "A":                       # a circle's or an ellipse's arc (Fig. 101 of mesquita-ondas: circles to snap)
+            e = a[5:7] + (cur if rel else 0)
+            pts.extend(arc_points(cur, a[0], a[1], a[2], bool(a[3]), bool(a[4]), e)); ctrl = None
+            cur = pts[-1]
+            continue
         if up == "H":
             p = np.array([a[0] + (cur[0] if rel else 0), cur[1]])
             pts.append(p); cur, ctrl = p, None
@@ -632,7 +674,7 @@ def piece_points(node) -> np.ndarray | None:
     if tag == "line":
         return np.array([[num(node.get("x1")), num(node.get("y1"))], [num(node.get("x2")), num(node.get("y2"))]])
     if tag == "path":
-        return path_points(node.get("d") or "")
+        return path_points(node.get("d") or "", arcs=False)       # pieces are joined as straight runs: an arc stays whole
     return None
 
 
