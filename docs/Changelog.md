@@ -2,6 +2,16 @@
 
 This page documents the major changes and improvements for each version of the Incremental RemNote plugin.
 
+## v1.0.319 - December 23rd, 2026
+
+### 🐛 Fixed
+
+**Local Media Bridge: `card --practice off` no longer says it failed**: Switching a Rem's cards off through the bridge worked, but the answer was `"ok": false` with "RemNote did not keep the change" (and `--practice on` always answered `ok`, kept or not). The plugin checked the change on a field the Rem it reads back does not have. It now asks RemNote's own **Enable Cards** state, waiting a few seconds for the change to show. Install this version in RemNote; the helper (`media_bridge.py`) is unchanged.
+
+**Local Media Bridge: `tag` with a built-in powerup**: The docs now say that `tag` takes the Rem of a built-in powerup too. Given **Disable Descendant Cards**, it switches off the cards of many Rems at once, and `untag … powerup:u` brings them back. This already worked.
+
+📖 [Local Media Bridge → Rem operations](Local-Media-Bridge.md#operations)
+
 ## v1.0.318 - December 21st, 2026
 
 ### 🐛 Fixed
