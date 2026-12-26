@@ -2,6 +2,20 @@
 
 This page documents the major changes and improvements for each version of the Incremental RemNote plugin.
 
+## v1.0.320 - December 26th, 2026
+
+### 🐛 Fixed
+
+**Super Light Mode: the right Extra details in a Card Cluster**: On a phone in Super Light Mode, every member of a Card Cluster showed the Extra details of the member RemNote had loaded. The fix for this RemNote bug was left out of that mode to save memory. It now works there too, for cards with a priority: the bar under the card notices when another member is on screen, and only then does the plugin load what shows that member's own Extra details. Other cards load nothing more than before.
+
+📖 [Plugin Widgets Reference → Card Cluster Extra Details](Plugin-Widgets-Reference.md#cluster-extra-details)
+
+### ✨ Improved
+
+**Super Light Mode: review figures in the bar**: The slim bar under a flashcard now also shows the card's repetitions (lapses in red), the time spent on it and its age. They come with the card the bar already reads, so they cost no extra request.
+
+📖 [Full Mode vs Light Mode → Super Light Mode](Full-Mode-x-Light-Mode.md#super-light-mode)
+
 ## v1.0.319 - December 23rd, 2026
 
 ### 🐛 Fixed

@@ -30,7 +30,7 @@ Displayed below flashcards in the queue (and, in the Beautiful queue variant, [d
 
 ![Card Toolbar in the Queue](assets/card-priority-display-full-queue.png){ width="900" }
 
-In [Super Light Mode](Full-Mode-x-Light-Mode.md#super-light-mode) (phones) the bar is a slim one: the card's absolute priority, and nothing else. A tap on it opens the priority popup, as on the full bar. It is docked in the Beautiful queue in the same way.
+In [Super Light Mode](Full-Mode-x-Light-Mode.md#super-light-mode) (phones) the bar is a slim one: the card's absolute priority, its repetitions (lapses in red), the time spent on it and its age. A tap on it opens the priority popup, as on the full bar. It is docked in the Beautiful queue in the same way.
 
 #### In the Beautiful queue variant { #card-info-bar-beautiful }
 
@@ -105,6 +105,7 @@ The plugin fixes this without any setup. When the member on screen isn't the one
 
 - Put the Extra Card Details as usual, as children of each member. Nothing changes in your notes.
 - Children of an Extra Card Detail are shown below it, in RemNote's editor, so they can be edited from the queue.
+- In [Super Light Mode](Full-Mode-x-Light-Mode.md#super-light-mode) (phones) this works when the member RemNote loaded has a card priority: the bar under the card is what notices the mismatch.
 - Video explanations ([Link Local Video as Card Extra](Incremental-Video.md#card-video)) still follow the member the queue loaded.
 
 This is a RemNote bug and has been reported to RemNote. Once it is fixed there, this widget will simply stop appearing.
