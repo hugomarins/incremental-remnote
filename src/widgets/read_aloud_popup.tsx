@@ -111,6 +111,12 @@ const SKIP_LABELS: Record<string, string> = {
   searchPortals: 'references or search list',
 };
 
+/** What an engine still needs, in words: Remy (RemNote's own voice) has no key, it needs RemNote in debug mode. */
+const engineNeeds = (id?: string, missing: string[] = []) =>
+  id === 'remnote'
+    ? `needs ${missing.join(', ')}`
+    : `no key: add ${missing.join(', ')} to the helper's .env`;
+
 /** en-US-AndrewMultilingualNeural → Andrew; Kore → Kore. */
 const voiceLabel = (v: string) =>
   v.match(/^[a-z]{2}-[A-Z]{2}-(.+?)(?:Multilingual)?Neural$/)?.[1] ?? v;
@@ -236,7 +242,7 @@ function UpdateRow({
       )}
       {!plan.ready && (
         <span style={{ color: '#B45309' }}>
-          Its engine ({plan.engine}) has no key: add {(plan.missing ?? []).join(', ')} to the helper's .env.
+          Its engine ({plan.engine}): {engineNeeds(plan.engine, plan.missing)}.
         </span>
       )}
       {checked && (
@@ -736,12 +742,12 @@ export function ReadAloudPopup() {
                 value={e.id}
                 disabled={!e.available}
                 title={
-                  e.available ? e.note : `missing ${e.missing.join(', ')} in the helper's .env`
+                  e.available ? e.note : engineNeeds(e.id, e.missing)
                 }
               >
                 {e.label}
                 {e.id === plan?.suggested ? ' (suggested)' : ''}
-                {e.available ? '' : ' — no key'}
+                {e.available ? '' : e.id === 'remnote' ? ' — RemNote not in debug mode' : ' — no key'}
               </option>
             ))}
           </select>
@@ -813,7 +819,7 @@ export function ReadAloudPopup() {
         <div className="text-xs" style={{ ...muted, flexShrink: 0 }}>
           {plan.ready
             ? `${planned?.label ?? plan.engine}: ${plan.note}.`
-            : `${planned?.label ?? plan.engine} has no key: add ${(plan.missing ?? []).join(', ')} to the helper's .env.`}
+            : `${planned?.label ?? plan.engine}: ${engineNeeds(plan.engine, plan.missing)}.`}
           {plan.ready && plan.engine !== plan.suggested && plan.suggested
             ? ` The suggestion was ${engines.find((e) => e.id === plan.suggested)?.label ?? plan.suggested}.`
             : ''}

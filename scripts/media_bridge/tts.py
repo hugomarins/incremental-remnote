@@ -31,6 +31,8 @@ Engines, chosen by ear on notes that mix English and Portuguese:
     default 1) goes to Azure, every other line to Gemini (on Google Cloud when its key is
     set, else the Gemini API), so the listener hears two voices. "auto" suggests it
     instead of Azure when both keys are set: most of the note keeps the Gemini voice.
+  - Remy, RemNote's own card voice, made by the running RemNote Desktop with the user's RemNote AI credits: only
+    while RemNote is open in debug mode (remnote-debug), only when picked, one voice (see "Remy" below).
 Only engines whose keys are set are offered; "auto" suggests one of them, and any
 available engine may be picked instead. The script keeps its marks either way: Azure
 switches language on them, Gemini drops them and reads the term in the line's language.
@@ -61,7 +63,7 @@ CLI:
                                        minutes to hours; run it again with the same WORKDIR to resume
   tts.py joins x.mp3                   the join map the mp3 carries: its script and where each call sits
                                        (see JOIN_TAG; every mp3 made since 2026-12-08)
-Standard library only (certifi is used when present, for python.org builds).
+Standard library only (certifi is used when present, for python.org builds; Remy needs websocket-client).
 """
 from __future__ import annotations
 
@@ -78,6 +80,7 @@ import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unicodedata
 import urllib.error
@@ -156,7 +159,7 @@ ATTEMPTS = 6
 # silence the helper adds, not billed): US$9 per million tokens through 2026-12-31,
 # US$18 from 2027-01-01 (ai.google.dev/gemini-api/docs/pricing; the 3.1 preview was
 # US$20). "geminiUsdPerMTokens" in tts.json overrides the schedule.
-WORDS_PER_MIN = {"vertex": 143.0, "gemini": 143.0, "azure": 126.0, "elevenlabs": 150.0}  # mixed: per call
+WORDS_PER_MIN = {"vertex": 143.0, "gemini": 143.0, "azure": 126.0, "elevenlabs": 150.0, "remnote": 150.0}  # mixed: per call
 AZURE_LINE_BREAK_S = 0.75  # the <break/> between lines inside one Azure call
 GEMINI_TOKENS_PER_S = 25.0
 GEMINI_PRICE_SCHEDULE = [("2027-01-01", 18.0), ("0000-00-00", 9.0)]  # (from date, US$ per M tokens), newest first
@@ -458,9 +461,12 @@ ENGINES = {
               # GEMINI_API_KEY stands in for GOOGLE_CLOUD_API_KEY (see mixed_gemini)
               "alt": {"GOOGLE_CLOUD_API_KEY": "GEMINI_API_KEY"}, "mixes": True},
     "elevenlabs": {"label": "ElevenLabs", "needs": ("ELEVENLABS_API_KEY",), "mixes": False},
+    # RemNote's own card voice, made by the app itself with the user's AI credits (see "Remy" below): no key, but
+    # RemNote open in debug mode. Never picked by "auto".
+    "remnote": {"label": "Remy (RemNote credits)", "needs": (), "mixes": False},
 }
 # Engines that make one call per language block (the line's language for every word).
-BLOCK_ENGINES = ("vertex", "gemini", "elevenlabs")
+BLOCK_ENGINES = ("vertex", "gemini", "elevenlabs", "remnote")
 # Engines billed per audio token (Gemini TTS); the others per character.
 TOKEN_ENGINES = ("vertex", "gemini")
 
@@ -494,10 +500,14 @@ def engine_voices(engine: str) -> list[str]:
         return cfg.get("azureVoices") or [cfg.get("azureVoice") or AZURE_VOICE]
     if engine == "elevenlabs":
         return list(eleven_voices())
+    if engine == "remnote":
+        return [REMY_VOICE]
     return cfg.get("geminiVoices") or GEMINI_VOICES
 
 
 def missing_keys(engine: str, key_set: dict) -> list[str]:
+    if engine == "remnote":
+        return [] if remy_available() else [REMY_NEEDS]
     alt = ENGINES[engine].get("alt", {})
     return [n for n in ENGINES[engine]["needs"]
             if not key_set.get(n) and not (n in alt and key_set.get(alt[n]))]
@@ -693,6 +703,7 @@ def _estimate(items, lines, engine: str, gemini_engine: str = "vertex") -> dict:
         seconds += AZURE_LINE_BREAK_S * max(0, len(lines) - n_calls)
     billed = azure_billed_chars(calls) if engine == "azure" else chars
     cost = (speech * GEMINI_TOKENS_PER_S * gemini_usd_per_m_tokens() / 1e6 if engine in TOKEN_ENGINES
+            else speech * REMY_USD_PER_S if engine == "remnote"
             else billed * usd_per_m_chars(engine) / 1e6)
     return {"calls": n_calls, "answerPauses": pauses, "characters": chars, "billedCharacters": billed,
             "wordsPerMinute": WORDS_PER_MIN[engine],
@@ -719,7 +730,7 @@ def plan(script: str, engine: str = "auto", voice: str | None = None,
     gem = mixed_gemini(ks)
     n_azure_lines = sum(1 for l in lines if azure_line(l))
     engines = [{"id": e, "label": ENGINES[e]["label"], "available": e in available,
-                "missing": missing_keys(e, ks), "voices": engine_voices(e),
+                "missing": [] if e in available else missing_keys(e, ks), "voices": engine_voices(e),
                 "note": engine_note(e, n_inline, n_azure_lines), **_estimate(items, lines, e, gem)}
                for e in ENGINES]
     for e in engines:   # Batch Mode (synthesize_batch): the Gemini API only
@@ -883,6 +894,123 @@ def elevenlabs(lang: str, text: str, dest: Path, key: str, voice: str, log) -> N
         f"https://api.elevenlabs.io/v1/text-to-speech/{voice_id}?output_format=pcm_{RATE}",
         {"xi-api-key": key, "Content-Type": "application/json"}, json.dumps(body).encode(), log))
     _ffmpeg("-f", "s16le", "-ar", RATE, "-ac", 1, "-i", pcm, dest)
+
+
+# --- Remy: RemNote's own card voice ---
+#
+# "Remy's Natural Voice" is made on RemNote's server, with the user's RemNote AI credits: the app sends the text and
+# gets 16-bit mono 24 kHz audio back; no key leaves it and the server picks the voice. So the running RemNote Desktop
+# is asked to make it, over the Chrome DevTools Protocol: RemNote has to be open in debug mode (`remnote-debug`: port
+# 9222 on 127.0.0.1). The function called is the one its read-aloud uses, found by its name in the loaded modules.
+# First written for the Corpus Reader (its docs/RemNote-Voice.md: costs, and how it was found), whose
+# reader/remy_voice.py calls this. Stress marks and the voice cannot be chosen.
+REMY_CDP = "http://127.0.0.1:9222"
+REMY_VOICE = "Remy"
+REMY_NEEDS = "RemNote open in debug mode (run remnote-debug)"
+REMY_CREDITS_PER_S = 0.30          # measured 2026-12-18 (37 credits for 122 s)
+REMY_USD_PER_S = REMY_CREDITS_PER_S * 10 / 20000   # the plan: US$10 a month for 20,000 credits
+REMY_SEEN_S = 3.0                  # an answer to "is it there?" stands this long: a plan asks it several times
+_remy_seen = {"at": 0.0, "up": False}
+_remy_lock = threading.Lock()      # one call at a time
+
+_REMY_JS = r"""(async (text, lang, timed) => {
+  let req; self.rspackChunk_remnote_client.push([[Math.random()], {}, r => { req = r; }]);
+  const FN = 'loadInteractiveLearnDesktopVideoVoice__MAKES_AI_CALL__';
+  const src = id => { try { return String(req.m[id]); } catch { return ''; } };
+  const find = test => Object.keys(req.m).find(id => test(src(id)));
+  let id = window.__remyVoiceModule;
+  if (!id || !src(id).includes(FN + ':function')) {
+    id = find(s => s.includes(FN + ':function'));
+    if (!id) {
+      const loader = find(s => /\.readAloudPlayer\b/.test(s) && /Promise\.all\(\[\w+\.e\(\d+\)/.test(s));
+      const chunks = loader ? [...src(loader).matchAll(/Promise\.all\(\[([^\]]*)\]\)[^;]{0,80}\.readAloudPlayer/g)]
+        .flatMap(m => [...m[1].matchAll(/\.e\((\d+)\)/g)].map(x => +x[1])) : [];
+      await Promise.all(chunks.map(c => req.e(c)));
+      id = find(s => s.includes(FN + ':function'));
+    }
+    if (!id) throw new Error('RemNote read-aloud function not found (' + FN + ')');
+    window.__remyVoiceModule = id;
+  }
+  const voice = await req(id)[FN](text, undefined, timed, { languageIso: lang });
+  const buf = new Uint8Array(await (await fetch(voice.audioUrl)).arrayBuffer());
+  URL.revokeObjectURL(voice.audioUrl);
+  let b64 = ''; for (let i = 0; i < buf.length; i += 30000) b64 += btoa(String.fromCharCode(...buf.subarray(i, i + 30000)));
+  return { b64, durationSeconds: voice.durationSeconds };
+})"""
+
+
+def _remy_page(timeout: float = 2.0) -> dict | None:
+    """RemNote's page in the DevTools list; None: closed, or not in debug mode."""
+    try:
+        with urllib.request.urlopen(f"{REMY_CDP}/json", timeout=timeout) as r:
+            pages = json.load(r)
+    except (OSError, ValueError):
+        return None
+    return next((p for p in pages if p.get("type") == "page" and str(p.get("url", "")).startswith("app://")), None)
+
+
+def remy_available() -> bool:
+    if time.time() - _remy_seen["at"] > REMY_SEEN_S:
+        _remy_seen.update(up=_remy_page() is not None, at=time.time())
+    return _remy_seen["up"]
+
+
+def remy_call(text: str, lang: str, timed: bool = False) -> tuple[bytes, float]:
+    """(WAV, seconds) of a text in Remy's voice. `timed`: another text to the app's memory of its last 32, so another
+    take. Raises TTSError: RemNote is not there, the function is gone, or the server refused (no credits, offline)."""
+    page = _remy_page()
+    if not page:
+        raise TTSError(f"Remy needs {REMY_NEEDS}")
+    try:
+        import websocket              # websocket-client
+    except ImportError as e:
+        raise TTSError("Remy needs the Python package websocket-client (pip install websocket-client)") from e
+    expr = f"{_REMY_JS}({json.dumps(text)}, {json.dumps(lang)}, {json.dumps(timed)})"
+    try:
+        ws = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=TIMEOUT_S, suppress_origin=True)
+    except Exception as e:  # noqa: BLE001 - its own exception classes, and the socket's
+        raise TTSError(f"could not reach RemNote's page: {e}") from e
+    try:
+        ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+            "expression": expr, "awaitPromise": True, "returnByValue": True, "timeout": TIMEOUT_S * 1000}}))
+        while True:
+            d = json.loads(ws.recv())
+            if d.get("id") == 1:
+                break
+    except Exception as e:  # noqa: BLE001
+        raise TTSError(f"RemNote did not answer: {e}") from e
+    finally:
+        ws.close()
+    res = d.get("result") or {}
+    if res.get("exceptionDetails") or "error" in d:
+        ex = res.get("exceptionDetails") or {}
+        msg = (ex.get("exception") or {}).get("description") or ex.get("text") or json.dumps(d.get("error"))
+        raise TTSError(f"RemNote refused: {str(msg).splitlines()[0][:200]}")
+    v = (res.get("result") or {}).get("value") or {}
+    if not v.get("b64"):
+        raise TTSError("RemNote gave no audio")
+    return base64.b64decode(v["b64"]), float(v.get("durationSeconds") or 0)
+
+
+def remy(lang: str, text: str, dest: Path, log) -> tuple[float, str | None]:
+    """One call in Remy's voice at `dest`, checked as Gemini's are; a take that fails is asked once more and the better
+    kept. (seconds made, takes thrown away included; the problem of the one kept)."""
+    text, best, made = unstressed(text), None, 0.0
+    with _remy_lock:
+        for timed in (False, True):
+            wav = dest.with_name(f"{dest.stem}_{int(timed)}.wav")
+            raw = dest.with_name(f"{dest.stem}_{int(timed)}.raw.wav")
+            raw.write_bytes(remy_call(text, lang, timed)[0])
+            _ffmpeg("-i", raw, "-ar", RATE, "-ac", 1, wav)
+            made += duration(wav)
+            chk, score = check_take(text, wav, lang, "remnote")
+            if best is None or score < best[1]:
+                best = (wav, score, chk["problem"])
+            if not chk["problem"]:
+                break
+            log(f"Remy: {chk['problem']}")
+    shutil.move(best[0], dest)
+    return made, best[2]
 
 
 def silence(seconds: float, dest: Path) -> Path:
@@ -1225,7 +1353,7 @@ def synthesize(script: str, out: Path, engine: str = "auto", voice: str | None =
     tmp = Path(tempfile.mkdtemp(prefix="tts-", dir=out.parent))
     tokens, done, prev_speech, parts = 0, 0, False, []
     kept_tokens = 0       # the tokens of the takes used: what one take per call would have cost
-    retries, warnings, azure_chars = 0, [], 0
+    retries, warnings, azure_chars, remy_s = 0, [], 0, 0.0
     try:
         for i, c in enumerate(calls):
             if c[0] == "pause":
@@ -1291,6 +1419,11 @@ def synthesize(script: str, out: Path, engine: str = "auto", voice: str | None =
                     warnings.append(f"call {done} ({c[2][:50]}…): {best[2]['problem']}")
             elif c[0] == "elevenlabs":
                 elevenlabs(c[1], c[2], w, ks["ELEVENLABS_API_KEY"], voice, log)
+            elif c[0] == "remnote":
+                made, problem = remy(c[1], c[2], w, log)
+                remy_s += made
+                if problem:
+                    warnings.append(f"call {done} ({c[2][:50]}…): {problem}")
             else:
                 azure(c[1], w, ks["AZURE_SPEECH_KEY"], ks["AZURE_SPEECH_REGION"], azure_voice, log)
             parts.append((w, {**spans[i], "engine": c[0], **({"lang": c[1]} if isinstance(c[1], str) else {})}))
@@ -1321,6 +1454,9 @@ def synthesize(script: str, out: Path, engine: str = "auto", voice: str | None =
         note = overrun_note(tokens * gemini_usd_per_m_tokens() / 1e6 + azure_usd, summary["expectedUsd"])
         if note:
             warnings.append(note)
+    elif eng == "remnote":   # the plan's credits, at what they are worth
+        summary["credits"] = round(remy_s * REMY_CREDITS_PER_S, 1)
+        summary["costUsd"] = round(remy_s * REMY_USD_PER_S, 5)
     elif _update:            # only what was spoken is billed
         billed = (azure_billed_chars(calls) if eng == "azure"
                   else sum(len(c[2]) for c in calls if c[0] == "elevenlabs"))
