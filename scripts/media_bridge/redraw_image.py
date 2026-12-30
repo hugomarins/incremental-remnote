@@ -586,8 +586,45 @@ def steady_ends(d: np.ndarray, width: float, step: float = 3.0) -> np.ndarray:
     return d
 
 
-def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, straight: bool, rivals: np.ndarray | None = None):
-    """The rough points moved onto the printed line. Returns (points or spline, share of it found)."""
+HEAD_SIDE = 0.12                 # of the figure's longer side: a filled shape larger than this is no arrow head
+
+
+def hull(v: np.ndarray) -> np.ndarray:
+    """The corners of a small shape's outline, without the dents (a barbed head)."""
+    from scipy.spatial import ConvexHull
+    try:
+        return v[ConvexHull(v).vertices]
+    except Exception:  # noqa: BLE001
+        return v
+
+
+def grown(poly: np.ndarray, by: float) -> np.ndarray:
+    """A small convex shape made larger by about `by` pixels all round."""
+    c = poly.mean(0)
+    v = poly - c
+    r = np.maximum(np.hypot(*v.T), 1e-6)[:, None]
+    return c + v * (1 + 2 * by / r)             # a triangle's sides are half as far from its middle as its corners
+
+
+def under(q: np.ndarray, heads: list[np.ndarray] | None, by: float) -> np.ndarray:
+    """Which points lie under one of the arrow heads (and the blur round it), a head at the line's own end left out: there
+    the end is where the drawing says."""
+    hid = np.zeros(len(q), bool)
+    for h in heads or []:
+        g = grown(h, by)
+        a, b = g, np.roll(g, -1, axis=0)
+        side = (b[:, 0] - a[:, 0]) * (q[:, 1:] - a[:, 1]) - (b[:, 1] - a[:, 1]) * (q[:, :1] - a[:, 0])
+        on = (side >= 0).all(1) | (side <= 0).all(1)
+        if on.any() and not on[0] and not on[-1]:
+            hid |= on
+    return hid
+
+
+def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, straight: bool, rivals: np.ndarray | None = None,
+         heads: list[np.ndarray] | None = None):
+    """The rough points moved onto the printed line. Returns (points or spline, share of it found). `heads`: the arrow heads
+    drawn along it. A head hides the line's ink, and its own edges are taken for it: the line under a head is not looked for
+    but carried over from both sides (a curve bent at each of its heads, Fig. VIII-4 of Valgas Lobo, 2026-12-30)."""
     from scipy.interpolate import splev, splprep
     if not straight and len(p) > 3:             # through the points as a curve: across a zigzag, the way to look jumps at a crest
         step = np.r_[0, np.cumsum(np.sqrt(np.hypot(*np.diff(p, axis=0).T)))]
@@ -598,7 +635,13 @@ def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, str
     if len(q) < 6:
         return None, 0.0
     i = np.arange(len(q))
-    d = settle(ink_offsets(img, q, colour, width, reach, np.zeros(len(q)), rivals), 3.0)
+    margin = max(3.0, width)
+    hid = under(q, None if straight else heads, margin)
+    d = ink_offsets(img, q, colour, width, reach, np.zeros(len(q)), rivals)
+    if (~np.isnan(d) & ~hid).sum() < 0.35 * len(q):     # too little of the line is left outside its heads
+        hid[:] = False
+    d[hid] = np.nan
+    d = settle(d, 3.0)
     if not straight:
         d = steady_ends(d, width)
     ok = ~np.isnan(d)
@@ -618,18 +661,21 @@ def snap(img: np.ndarray, p: np.ndarray, colour, width: float, reach: float, str
         if look:
             q = along(np.array(splev(np.linspace(0, 1, 4 * len(q)), tck)).T, 3.0)
             i = np.arange(len(q))
-            d = steady_ends(settle(ink_offsets(img, q, colour, width, min(reach, 2 * width + 4), np.zeros(len(q)), rivals), 1.5), width)
+            d = ink_offsets(img, q, colour, width, min(reach, 2 * width + 4), np.zeros(len(q)), rivals)
+            hid = under(q, heads, margin) if hid.any() else np.zeros(len(q), bool)
+            d[hid] = np.nan
+            d = steady_ends(settle(d, 1.5), width)
             ok = ~np.isnan(d)
             if ok.mean() < 0.35:
                 return None, float(ok.mean())
-        held = tight(q, width)
+        held = tight(q, width) & ~hid
         d[held] = 0.0
         known = ok | held
-        weight = np.where(held, 2.0, np.where(ok, 1.0, 0.1))
+        weight = np.where(held, 2.0, np.where(ok, 1.0, np.where(hid, 0.002, 0.1)))
         weight[[0, -1]] = 3.0
         q = q + normals(q) * np.interp(i, i[known], d[known])[:, None]
         try:
-            tck, _ = splprep(q.T, w=weight / NOISE, s=len(q), k=3)
+            tck, _ = splprep(q.T, w=weight / NOISE, s=int((~hid).sum()), k=3)
         except Exception:  # noqa: BLE001
             return None, float(ok.mean())
     return tck, float(ok.mean())
@@ -863,6 +909,45 @@ def as_path(node, d: str):
     node.set("d", d)
 
 
+TWIST = 1.0                      # degrees: a curve bent this much at its arrow heads is laid again without the ink there
+
+
+def twist(tck, heads: list[np.ndarray]) -> list[float]:
+    """How much the curve is bent at each arrow head it runs through, in degrees: what it turns one way and back again near
+    the head, and a turn there much sharper than the curve's round it. 0 = it runs through as if the head were not there."""
+    from scipy.interpolate import splev
+    from scipy.ndimage import gaussian_filter1d
+    q = along(np.array(splev(np.linspace(0, 1, 3000), tck)).T, 1.0)
+    if len(q) < 40:
+        return [0.0] * len(heads)
+    t = np.gradient(gaussian_filter1d(q, 3, axis=0, mode="nearest"), axis=0)
+    turn = np.degrees(np.gradient(np.unwrap(np.arctan2(t[:, 1], t[:, 0]))))
+    out = []
+    for h in heads:
+        size = max(np.hypot(*(h[a] - h[b])) for a in range(len(h)) for b in range(a))
+        d = np.hypot(*(q - h.mean(0)).T)
+        i = int(d.argmin())
+        if d[i] > 0.3 * size + 2 or i < 0.8 * size or i > len(q) - 0.8 * size:      # not on this line, or at its end
+            out.append(0.0)
+            continue
+        m = int(1.6 * size + 6)
+        w = turn[max(6, i - m):min(len(q) - 6, i + m)]
+        sharp = (np.abs(w).max() - 2 * np.median(np.abs(w))) * size
+        out.append(float(np.abs(w).sum() - abs(w.sum()) + max(0.0, sharp)))
+    return out
+
+
+def strays(a, b, heads: list[np.ndarray], width: float) -> float:
+    """How far the spline `a` gets from `b` away from the heads, in pixels."""
+    from scipy.interpolate import splev
+    from scipy.spatial import cKDTree
+    pa, pb = (np.array(splev(np.linspace(0, 1, n), c)).T for n, c in ((800, a), (5000, b)))
+    clear = np.ones(len(pa), bool)
+    for h in heads:
+        clear &= np.hypot(*(pa - h.mean(0)).T) > 1.2 * np.hypot(*np.ptp(h, axis=0)) + width
+    return float(cKDTree(pb).query(pa[clear])[0].max()) if clear.any() else 0.0
+
+
 RIVAL_COS = float(np.cos(np.radians(4.0)))     # a rival colour must differ in hue by this much from the line's own
 RIVAL_MARGIN = 6.0               # a pixel goes to a rival only when it is clearly nearer it (colour levels)
 SAME_COLOUR = 8.0                # two drawn colours nearer than this are one
@@ -891,6 +976,56 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
                     if c is not None and all(np.sqrt(((c - d) ** 2).sum()) >= SAME_COLOUR for d in drawn):
                         drawn.append(c)
     gather(root, {})
+
+    # the arrow heads Claude drew itself: small filled shapes of three to five corners
+    solid: list[np.ndarray] = []
+
+    def gather_heads(node, above, moved):
+        here = {k: v for k in ("stroke", "stroke-width", "fill") if (v := prop(node, k, above))}
+        moved = moved or bool(node.get("transform"))
+        for child in list(node):
+            tag = local(child.tag)
+            if len(child) and tag != "text":
+                gather_heads(child, here, moved)
+                continue
+            if moved or child.get("transform") or tag not in ("polygon", "path"):
+                continue
+            if (prop(child, "fill", here) or "black").strip() in ("none", "transparent"):
+                continue
+            if tag == "path":
+                d = child.get("d") or ""
+                if re.search(r"[^MLZmlz\d\s,.eE+-]", d) or len(re.findall(r"[Mm]", d)) != 1:
+                    continue
+                v = path_points(re.sub(r"[Zz]", "", d))
+            else:
+                v = np.array([float(x) for x in re.findall(r"[-+]?[\d.]+", child.get("points") or "")])
+                v = v[:len(v) // 2 * 2].reshape(-1, 2)
+            if v is None or len(v) < 3:
+                continue
+            if np.hypot(*(v[0] - v[-1])) < 0.5:
+                v = v[:-1]
+            if 3 <= len(v) <= 5 and np.hypot(*np.ptp(v, axis=0)) <= HEAD_SIDE * max(img.shape[:2]):
+                solid.append(hull(v))
+    gather_heads(root, {}, False)
+
+    def heads_on(p, along_at, width):
+        """The heads along this line: those it was drawn in pieces for, and those drawn as shapes."""
+        out = list(solid)
+        for spec in (along_at or "").split(";"):
+            part = spec.split(",")
+            if len(part) < 3:
+                continue
+            v = [float(x) for x in part[2:-1] if x.strip()]
+            length, wide = (v + v)[:2] if v else (6 * width + 6, 4 * width + 4)
+            line = along(p, 1.0)
+            k = int(np.argmin(np.hypot(*(line - np.array([float(part[0]), float(part[1])])).T)))
+            way = line[k] - line[max(0, k - int(round(length)))]
+            if np.hypot(*way) < 1e-6:
+                continue
+            way = way / np.hypot(*way)
+            side = np.array([-way[1], way[0]]) * wide / 2
+            out.append(np.array([line[k], line[k] - way * length + side, line[k] - way * length - side]))
+        return out
 
     def rivals_of(c):
         """The drawing's other line colours, which this line's ink is told from (none of its own colour)."""
@@ -930,46 +1065,65 @@ def finish(root: ET.Element, img: np.ndarray) -> list[str]:
             reach = reach if reach > 1.5 else max(7.0, 0.011 * min(img.shape[:2]))
             look = colour if printed is None else printed
             wide = 2 * max(7.0, 0.011 * min(img.shape[:2]))
-            # with the other colours told apart first; then without (Claude's colour may be farther from the print's hue
-            # than a neighbour's is); each time a wider look too, for a line drawn farther off than it said
-            for rivals in (rivals_of(look), None):
-                got, share = snap(img, p, look, width, reach + width / 2, len(p) == 2, rivals)
-                if got is None and len(p) > 2 and reach < wide:      # twice as far, and as far as a careless drawing goes:
-                    tries = [snap(img, p, look, width, far + width / 2, False, rivals)      # the one that finds more of it
-                             for far in sorted({2 * reach, max(2 * reach, wide)})]
-                    found = [t for t in tries if t[0] is not None]
-                    got, share = max(found, key=lambda t: t[1]) if found else max(tries, key=lambda t: t[1])
-                if got is not None or rivals is None:
-                    break
-            if got is None:
-                curve = through(p) if len(p) > 2 else None          # never left as straight pieces: a curve through its points
-                notes.append(f"the line {where(p)} in {ink} found no printed line of that colour under it (only {share:.0%} of it): "
-                             "its points or its colour are off" + ("; it is drawn as a smooth curve through your points, "
-                                                                   "not on the printed one" if curve is not None else ""))
-                if curve is not None:
-                    p = np.array(splev(np.linspace(0, 1, 200), curve)).T
-            elif len(p) == 2:
-                p = got
-            else:
-                # no ripple the drawing did not have: where the snap followed a neighbouring line or the scan's grain (a
-                # tail along an axis, a curve under another), the knots go farther apart until the bends are the drawing's
-                # (never farther from the ink than the line is wide: a ripple goes, a crest or a trough stays)
-                meant = through(p)
-                most = inflections(meant) if meant is not None else None
-                curve, spread = smoothed(got, knot, width), 1.0
-                while most is not None and spread < 8 and inflections(curve) > most:
-                    spread *= 1.6
-                    wider = smoothed(got, knot * spread, width, KNOT_LEAST * spread)
-                    if wider is got or apart(wider, got) > max(width, 3.0):
+            def lay(heads, p):
+                """The curve on the print: (spline or None, points, what to tell). With `heads`, carried over under them."""
+                said, curve = [], None
+                # with the other colours told apart first; then without (Claude's colour may be farther from the print's hue
+                # than a neighbour's is); each time a wider look too, for a line drawn farther off than it said
+                for rivals in (rivals_of(look), None):
+                    got, share = snap(img, p, look, width, reach + width / 2, len(p) == 2, rivals, heads)
+                    if got is None and len(p) > 2 and reach < wide:      # twice as far, and as far as a careless drawing goes:
+                        tries = [snap(img, p, look, width, far + width / 2, False, rivals, heads)      # the one that finds more of it
+                                 for far in sorted({2 * reach, max(2 * reach, wide)})]
+                        found = [t for t in tries if t[0] is not None]
+                        got, share = max(found, key=lambda t: t[1]) if found else max(tries, key=lambda t: t[1])
+                    if got is not None or rivals is None:
                         break
-                    curve = wider
-                if most is not None and inflections(curve) > most + 1:
-                    # still waving between two lines of its colour (curves that meet and part, Fig. 105 of mesquita-ondas):
-                    # a smooth line through the drawing's own points is nearer the print than a wavy one on it
-                    curve = meant
-                    notes.append(f"the line {where(p)} in {ink} wavers between printed lines of its colour: it is drawn as a "
-                                 "smooth curve through your points; put a point at each of its bends, on its own line")
-                p = np.array(splev(np.linspace(0, 1, 200), curve)).T
+                if got is None:
+                    curve = through(p) if len(p) > 2 else None          # never left as straight pieces: a curve through its points
+                    said.append(f"the line {where(p)} in {ink} found no printed line of that colour under it (only {share:.0%} of it): "
+                                 "its points or its colour are off" + ("; it is drawn as a smooth curve through your points, "
+                                                                       "not on the printed one" if curve is not None else ""))
+                    if curve is not None:
+                        p = np.array(splev(np.linspace(0, 1, 200), curve)).T
+                elif len(p) == 2:
+                    p = got
+                else:
+                    # no ripple the drawing did not have: where the snap followed a neighbouring line or the scan's grain (a
+                    # tail along an axis, a curve under another), the knots go farther apart until the bends are the drawing's
+                    # (never farther from the ink than the line is wide: a ripple goes, a crest or a trough stays)
+                    clear = ~under(p, heads, 1.0)            # the drawing's points under a head are guesses too
+                    meant = through(p[clear] if clear.sum() > 3 else p)
+                    most = inflections(meant) if meant is not None else None
+                    curve, spread = smoothed(got, knot, width), 1.0
+                    while most is not None and spread < 8 and inflections(curve) > most:
+                        spread *= 1.6
+                        wider = smoothed(got, knot * spread, width, KNOT_LEAST * spread)
+                        if wider is got or apart(wider, got) > max(width, 3.0):
+                            break
+                        curve = wider
+                    if most is not None and inflections(curve) > most + 1:
+                        # still waving between two lines of its colour (curves that meet and part, Fig. 105 of mesquita-ondas):
+                        # a smooth line through the drawing's own points is nearer the print than a wavy one on it
+                        curve = meant
+                        said.append(f"the line {where(p)} in {ink} wavers between printed lines of its colour: it is drawn as a "
+                                     "smooth curve through your points; put a point at each of its bends, on its own line")
+                    p = np.array(splev(np.linspace(0, 1, 200), curve)).T
+                return curve, p, said
+            curve, laid, said = lay([], p)
+            heads = heads_on(p, along_at, width) if curve is not None and not said else []
+            bent = twist(curve, heads) if heads else []
+            if sum(bent) >= TWIST:
+                # bent at its arrow heads: again without what was seen there, kept when that is what straightens it and it
+                # stays on the same printed line elsewhere (curves close together, short lines: the first was right)
+                other, there, more = lay(heads, p)
+                if other is not None and not more:
+                    now = twist(other, heads)
+                    if sum(now) < sum(bent) / 2 and all(x <= y + 1 for x, y in zip(now, bent)) \
+                            and strays(other, curve, heads, width) <= max(width / 2, 2.0):
+                        curve, laid = other, there
+            p = laid
+            notes.extend(said)
         if along_at:
             line = np.array(splev(np.linspace(0, 1, 2000), curve)).T if curve is not None else along(p, 1.0)
             s = np.r_[0, np.cumsum(np.hypot(*np.diff(line, axis=0).T))]
