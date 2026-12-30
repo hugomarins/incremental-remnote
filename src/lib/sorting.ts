@@ -1,4 +1,5 @@
 import { RNPlugin } from '@remnote/plugin-sdk';
+import { priorityWeight, WEIGHT_K } from './shield_math';
 
 // 20% by default. Now that randomness is priority-weighted (see
 // applyPriorityWeightedLottery), a modest default is safe: it dedicates a slice
@@ -79,11 +80,11 @@ export const setSortingPresets = async (plugin: RNPlugin, presets: SortingPreset
 };
 
 // Decay constant for the priority-weighted selection lottery.
-// k = ln(10) ≈ 2.3026 makes a 0-percentile (top-priority) item weigh ~10× a
+// k = ln(15) ≈ 2.708 makes a 0-percentile (top-priority) item weigh ~15× a
 // 100-percentile (bottom-priority) item — the SAME curve the Weighted Shield
-// reports (W = e^(-k * p/100)). Larger k = steeper favouring of high priority
+// reports (W = e^(-k * p/100)), read from the same constant. Larger k = steeper favouring of high priority
 // (low-priority items appear more rarely); smaller k = flatter / more uniform.
-export const DEFAULT_WEIGHT_K = 2.3026;
+export const DEFAULT_WEIGHT_K = WEIGHT_K;
 
 export const setWeightSelectionK = async (plugin: RNPlugin, k: number) => {
   const kbId = (await plugin.kb.getCurrentKnowledgeBaseData())._id;
@@ -128,7 +129,7 @@ function pickDistinctIndices(n: number, count: number): number[] {
  * the items competing for the earlier of those slots are drawn with probability
  * proportional to their Weighted-Shield weight `W = e^(-k * p/100)`, where `p` is
  * the item's rank-percentile. So among displaced items, higher-priority ones win
- * the early slots ~`10×` more often than bottom-priority ones (with the default k),
+ * the early slots ~`15×` more often than bottom-priority ones (with the default k),
  * while every item still keeps a real, non-zero chance of appearing. Items not
  * selected into the lottery keep their strict priority position, so the
  * high-priority deterministic core is preserved (and `randomness = 0` ⇒ untouched).
@@ -163,7 +164,7 @@ export function applyPriorityWeightedLottery<T>(
   //    Weighted-Shield weight from its ORIGINAL rank-percentile.
   const pool = slots.map((idx) => {
     const percentile = ((idx + 1) / N) * 100;
-    const weight = Math.exp((-weightK * percentile) / 100);
+    const weight = priorityWeight(percentile, weightK);
     return { item: sorted[idx], weight };
   });
 

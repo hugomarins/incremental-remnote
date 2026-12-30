@@ -2,6 +2,7 @@ import { RNPlugin, RemId } from '@remnote/plugin-sdk';
 import * as _ from 'remeda';
 import { getIESetting } from './settings';
 import { performanceModeId } from './consts';
+import { priorityWeight } from './shield_math';
 
 // Performance mode constants
 export const PERFORMANCE_MODE_FULL = 'full';
@@ -223,8 +224,6 @@ export function computeWeightedShieldBreakdown<T extends { priority: number; rem
   allItems: T[],
   isDuePredicate: (item: T) => boolean
 ): WeightedShieldBreakdown {
-  const k = 2.3026;
-
   // Pre-filter: Ignore rems that explicitly have 0 cards
   const validItems = allItems.filter((item: any) => item.cardCount === undefined || item.cardCount > 0);
 
@@ -250,7 +249,7 @@ export function computeWeightedShieldBreakdown<T extends { priority: number; rem
   for (let idx = 0; idx < n; idx++) {
     const item = sorted[idx];
     const p = ((idx + 1) / n) * 100;
-    const weight = Math.exp(-k * p / 100);
+    const weight = priorityWeight(p);
     const bucketIdx = Math.min(Math.floor(p / 10), 9); // 0-9
     const isDue = isDuePredicate(item);
     dueByItem.set(item, isDue);

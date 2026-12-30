@@ -442,10 +442,10 @@ The practical consequence: as soon as you raised randomness, the "random" part o
 The slider still randomizes the **same amount** of the queue (so your saved [presets](#saved-presets) behave exactly as before, and `0%` is still strict priority order). The difference is *how* the randomized slots are filled: instead of a uniform draw, the items competing for the **earlier** positions are drawn with probability proportional to their **Weighted-Shield weight**:
 
 ```
-W = e^(−2.3026 × p/100)
+W = e^(−2.708 × p/100)
 ```
 
-…where `p` is the item's priority percentile. This is the **same curve** used by the [Weighted Shield Breakdown](#weighted-shield), where a top-priority item (`p = 0`) weighs about **10×** a bottom-priority one (`p = 100`). The randomness is now a **lottery with weighted tickets**: high-priority items hold far more tickets, but every item holds at least one.
+…where `p` is the item's priority percentile. This is the **same curve** used by the [Weighted Shield Breakdown](#weighted-shield), where a top-priority item (`p = 0`) weighs about **15×** a bottom-priority one (`p = 100`). The randomness is now a **lottery with weighted tickets**: high-priority items hold far more tickets, but every item holds at least one.
 
 #### What you can expect
 
@@ -453,9 +453,9 @@ The flat tail becomes a **smooth, decaying gradient**. With the default settings
 
 | Comparison | Old (uniform) | New (weighted) |
 | :--- | :---: | :---: |
-| 2nd quartile vs. **last** quartile | 1× (equal) | **~3× more likely** |
-| Each 10-percentile step down in priority | no change | **~1.26× less likely** |
-| Top decile vs. bottom decile (per item) | 1× (equal) | **~8× more likely** |
+| 2nd quartile vs. **last** quartile | 1× (equal) | **~4× more likely** |
+| Each 10-percentile step down in priority | no change | **~1.31× less likely** |
+| Top decile vs. bottom decile (per item) | 1× (equal) | **~11× more likely** |
 | Chance of the lowest-priority items | same as everything else | small but **never zero** |
 
 So a 2nd-quartile item now genuinely outdraws a 3rd-quartile item, which outdraws a 4th — exactly the decreasing-effort profile prioritization is meant to produce — while your deep, low-priority material still resurfaces now and then.
@@ -466,7 +466,7 @@ The table above describes who **fills** a lottery position. It says nothing abou
 
 The lottery positions are chosen **uniformly along the whole ranked list**, head included — the slider is not a cutoff below which things get shuffled. So at 40% randomness the *first* position is a lottery position four times in ten, exactly like the ten-thousandth. When it is, the most important due item goes into the pool with thousands of others, and since thousands of them carry nearly the same weight, the item that wins the first position is almost never the one that held it. The displaced item lands far down the list.
 
-Measured with the real function on a 32,000-card due list, looking at the first 25 positions of one draw:
+Measured with the real function on a 32,000-card due list, looking at the first 25 positions of one draw (the steepness of the curve hardly changes these figures: 10× and 15× give the same, within the measurement):
 
 | Randomness | Top item among the first 25 | All of the top 5 among the first 25 |
 | :---: | :---: | :---: |
@@ -483,7 +483,7 @@ Whether that matters depends on how often the draw is repeated:
 > **Where it applies:** the live queue's Incremental Rem injection (Incremental Rem Randomness) **and** every [Priority Queue](Priority-Review-Document.md) refill, for both IncRems and flashcards (Flashcard Randomness). In-order review mode is left untouched, since it follows document order rather than priority.
 
 > [!TIP]
-> **Advanced — tuning the steepness.** The decay constant `k` (default `2.3026 = ln 10`, the 10× curve) is configurable in synced storage under `weightSelectionK`. A **larger** `k` favors high priority more aggressively (low-priority items appear more rarely); a **smaller** `k` flattens the curve toward the old uniform behavior. Most users never need to touch it — the default mirrors the Weighted Shield exactly, so the analytics and the queue tell one consistent story.
+> **Advanced — tuning the steepness.** The decay constant `k` (default `2.708 = ln 15`, the 15× curve; `2.3026 = ln 10`, 10×, before v1.0.324) is configurable in synced storage under `weightSelectionK`. A **larger** `k` favors high priority more aggressively (low-priority items appear more rarely); a **smaller** `k` flattens the curve toward the old uniform behavior. To keep the earlier draw, set it to `2.3026`: the draw and the odds panel follow it, the Weighted Shield does not. Most users never need to touch it — the default mirrors the Weighted Shield exactly, so the analytics and the queue tell one consistent story.
 
 ---
 
@@ -550,7 +550,7 @@ While the standard Priority Shield identifies the *single* most important item y
 
 **How it works:**
 
-* Each item is weighted exponentially by its priority percentile. High-priority items carry significantly more weight than low-priority items (a top-priority item carries approximately 10× the weight of a bottom-priority item).
+* Each item is weighted exponentially by its priority percentile. High-priority items carry significantly more weight than low-priority items (a top-priority item carries approximately 15× the weight of a bottom-priority item; 10× before v1.0.324).
 * As you process items, your shield percentage increases.
 * Processing high-priority items gives a much larger boost to your shield than processing low-priority items.
 * **100%** means everything due in your queue is successfully processed!
@@ -565,15 +565,25 @@ You can also open this popup directly from the command palette via **Open Weight
 
 ![Weighted Shield Breakdown](assets/weighted-shield-breakdown3.png){ width="600" }
 
+*(Screenshot from before v1.0.324: its weights follow the earlier 10× curve.)*
+
 The popup table contains two columns that may need explanation:
 
-*   **Avg W (Average Weight):** The mean exponential weight of all items within that percentile bucket. Each individual item's weight is computed using the formula $W = e^{-2.3026 \cdot \dfrac{p}{100}}$, where $p$ is the item's relative priority percentile (0–100%). This means an item at the very top (p ≈ 0%) gets a weight near **1.0**, while an item at the very bottom (p = 100%) gets a weight of exactly $e^{-2.3026} \approx 0.1$ — i.e., approximately 10× less influential. The "Avg W" column shows the average of these individual weights across all items in the bucket, giving you a sense of how heavy-weighted that bucket is.
+*   **Avg W (Average Weight):** The mean exponential weight of all items within that percentile bucket. Each individual item's weight is computed using the formula $W = e^{-2.708 \cdot \dfrac{p}{100}}$, where $p$ is the item's relative priority percentile (0–100%). This means an item at the very top (p ≈ 0%) gets a weight near **1.0**, while an item at the very bottom (p = 100%) gets a weight of exactly $e^{-2.708} \approx 0.067$ — i.e., approximately 15× less influential. The "Avg W" column shows the average of these individual weights across all items in the bucket, giving you a sense of how heavy-weighted that bucket is.
 
 *   **W Share (Weight Share):** The percentage of the *total* priority weight that belongs to this bucket. It is calculated as:
 
     `W Share = (sum of weights in bucket) / (total weight across all buckets) × 100`
 
-    This tells you what fraction of your overall weighted workload lives in each priority tier. For example, a "W Share" of 22% in the 0–10% bucket means that the top 10% of your items — even if they are few in number — collectively account for 22% of your entire priority-weighted workload. This is the core reason why processing high-priority items moves the Weighted Shield so much more than processing low-priority ones.
+    This tells you what fraction of your overall weighted workload lives in each priority tier. For example, a "W Share" of 25% in the 0–10% bucket means that the top 10% of your items — even if they are few in number — collectively account for 25% of your entire priority-weighted workload. This is the core reason why processing high-priority items moves the Weighted Shield so much more than processing low-priority ones.
+
+    With every bucket holding a tenth of the items, as they do here, the weights are always these:
+
+    | Percentile bucket | 0-10 | 10-20 | 20-30 | 30-40 | 40-50 | 50-60 | 60-70 | 70-80 | 80-90 | 90-100 |
+    | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+    | **Avg W** | 0.875 | 0.667 | 0.509 | 0.388 | 0.296 | 0.226 | 0.172 | 0.131 | 0.100 | 0.076 |
+    | **W Share** | 25.4% | 19.4% | 14.8% | 11.3% | 8.6% | 6.6% | 5.0% | 3.8% | 2.9% | 2.2% |
+    | *W Share before v1.0.324* | 22.9% | 18.2% | 14.4% | 11.5% | 9.1% | 7.2% | 5.7% | 4.6% | 3.6% | 2.9% |
 
 **Ad-hoc Subset Stats (Threshold Slider):**
 
@@ -583,7 +593,7 @@ Immediately below each bucket table (one for the Knowledge Base scope, one for t
 *   **Items** — total number of items in the subset.
 *   **Due** — number of those items currently due (unprocessed).
 *   **% Done** — degree of processing of the ad-hoc subset: `(items − due) / items × 100`.
-*   **Avg W** — mean exponential weight of items in the subset (using the same $W = e^{-2.3026 \cdot p/100}$ formula as the bucket table, with $p$ being each item's relative percentile across the *full* universe).
+*   **Avg W** — mean exponential weight of items in the subset (using the same $W = e^{-2.708 \cdot p/100}$ formula as the bucket table, with $p$ being each item's relative percentile across the *full* universe).
 *   **W Share** — sum of weights in the subset as a percentage of the total weight across all items.
 
 This lets you answer questions the fixed deciles can't — e.g. *"How protected is everything I've prioritized at 25 or less (25 or more important)?"* or *"What share of my total weighted workload sits in my top-50 items?"* — without leaving the popup. The slider is fully interactive in both the Flashcard and Incremental Rem Weighted Shield popups, and works for both the KB-wide and Document-scoped sections side by side.
@@ -745,7 +755,7 @@ Two mismatches are worth knowing about, both surfaced in the panel rather than h
 
 At the bottom of the **Weighted Shield Breakdown** tab there is a **🎲 Queue Selection Odds** panel that answers a question the tables above only imply: *how much more often does the queue actually pick an item at this priority than an item at that one?*
 
-![The Queue Selection Odds panel comparing a card at absolute priority 15 (16.9th percentile) with one at 35 (47.9th): 2.04×, head-to-head 67.1% / 32.9%, with a real sample item under each side](assets/queue-selection-odds.png){ width="900" }
+![The Queue Selection Odds panel comparing a card at absolute priority 15 (16.9th percentile) with one at 35 (47.9th): 2.04×, head-to-head 67.1% / 32.9% (taken before v1.0.324: the same gap is 2.32× now), with a real sample item under each side](assets/queue-selection-odds.png){ width="900" }
 
 Pick a universe from the dropdown — **Incremental Rems** or **Cards**, each in **🌐 Knowledge Base** or **📄 Document Scope** — and set two items, **A** and **B**. Your choice is remembered on your device and restored the next time the popup opens, surviving a full RemNote restart; it is not synced, so each device keeps its own. If the saved universe isn't on offer this time (a Document scope that isn't in play, say), the panel simply opens on the first one available. Each side accepts either a **relative percentile** or an **absolute priority**; whichever you type, the panel shows both, because it converts through the same sorted universe the bucket tables are built from:
 
@@ -754,8 +764,8 @@ Pick a universe from the dropdown — **Incremental Rems** or **Cards**, each in
 
 The middle column reports the verdict:
 
-*   **The ratio** — e.g. `1.58× · Item A is more likely to be drawn`.
-*   **Head-to-head** — the same thing as a split, e.g. `61.2% / 38.8%`: if only these two items competed for one slot, that's how often each would win it.
+*   **The ratio** — e.g. `1.72× · Item A is more likely to be drawn`.
+*   **Head-to-head** — the same thing as a split, e.g. `63.2% / 36.8%`: if only these two items competed for one slot, that's how often each would win it.
 *   **Δp** — the percentile gap driving it.
 
 **Where the number comes from.** It is the same curve as the rest of the popup, read as *lottery tickets*. An item holds
@@ -764,13 +774,13 @@ The middle column reports the verdict:
 W = e^(−k × p/100)
 ```
 
-…tickets, where `p` is its relative percentile and `k` is the decay constant of the [priority-weighted lottery](#how-randomness-works-the-priority-weighted-lottery) (your synced `weightSelectionK`, default `2.3026`). The odds ratio is therefore
+…tickets, where `p` is its relative percentile and `k` is the decay constant of the [priority-weighted lottery](#how-randomness-works-the-priority-weighted-lottery) (your synced `weightSelectionK`, default `2.708`). The odds ratio is therefore
 
 ```
 W_A / W_B = e^(k × (p_B − p_A)/100)
 ```
 
-…it depends **only on the gap** between the two percentiles, not on where they sit. With the default `k`, every 10 percentile points is a factor of ~1.26, and the extremes (0% vs 100%) come out at the familiar ~10×. The panel header shows the `k` and the randomness percentage actually in force for the selected item type, so the numbers reflect *your* configuration rather than the defaults.
+…it depends **only on the gap** between the two percentiles, not on where they sit. With the default `k`, every 10 percentile points is a factor of ~1.31, and the extremes (0% vs 100%) come out at ~15×. The panel header shows the `k` and the randomness percentage actually in force for the selected item type, so the numbers reflect *your* configuration rather than the defaults.
 
 **Sample items.** Under each side the panel pulls a **real item at that priority** out of the current universe — the capped text of an actual Incremental Rem or card-bearing Rem — so the comparison has a face instead of two bare numbers. A front/back Rem (Concept · Descriptor, Question · Answer, …) shows both sides joined by an arrow, `front → back`, reading in the direction the card is asked — the same format the [priority popups](#main-priority-popup) use. Clozed spans are marked with `{{ }}` on either side of the arrow, so a cloze Rem reads as the card it is — `the capital of France is {{Paris}}` rather than a bare sentence. Both apply in **either** universe, not just Cards: a Rem can be an Incremental Rem *and* a flashcard at the same time, so an Incremental Rem sample that has a back side or a cloze is shown as the card it also is. Click a sample to open that Rem; press **🎲** to draw another one at the same priority (each side re-draws independently, and never lands on the item it is already showing). When no item sits at exactly that absolute priority the nearest available one is used and prefixed with `≈`.
 
@@ -806,6 +816,7 @@ A rebuilt day needs both shields recorded, since a missing side could have held 
 *   **Drag-to-Zoom:** Click and drag your mouse horizontally over any chart to zoom into a specific time period. This is helpful for examining detailed progress over short durations.
 *   **Optimize Priorities Zoom:** This button scales the absolute and relative Y-axes to frame the visible data in your current zoom window, so small changes become visible.
 *   **Reset Data Range:** A button appears when zoomed in, allowing you to quickly return to the full historical view.
+*   **A step in the Weighted Shield line:** days recorded before v1.0.324 keep the value of the earlier 10× curve; later ones use the 15× curve. The line may jump on the day you update, with no change in your work: up, if what you have processed is mostly high priority.
 *   **Period and Weighted Shield:** The period (1M to All) and the **Show Weighted Shield** checkbox at the top apply to every chart, and are remembered on this device.
 *   **Axis colours:** Each axis has the colour of the line it measures. An axis that measures a stack of bands is grey.
 

@@ -2,6 +2,22 @@
 
 This page documents the major changes and improvements for each version of the Incremental RemNote plugin.
 
+## v1.0.324 - December 30th, 2026
+
+### ✨ Improved
+
+**High priorities weigh more: 15 to 1 instead of 10 to 1**: A top-priority item now carries about 15× the weight of a bottom-priority one. The decay constant `k` goes from 2.303 (ln 10) to 2.708 (ln 15). It is one curve, and everything that reads it changes together:
+
+- **The queue's weighted lottery**: the randomized positions of the live queue (Incremental Rems) and of every Priority Queue fill (Incremental Rems and cards) go to high priorities more often. Per item, the top decile is now drawn about 11× as often as the bottom one (it was 8×), and each 10 percentile points count for 1.31× (it was 1.26×). The amount of randomness, and the strict order of the other positions, do not change.
+- **The Weighted Shield** (⚖️) and its breakdown popup: the top 10% of your items now hold 25.4% of the total weight (it was 22.9%), the bottom 10% hold 2.2% (it was 2.9%).
+- **Queue Selection Odds**: the ratios follow the new curve.
+
+**The Weighted Shield line may jump on the day you update.** Days already recorded keep the value of the earlier curve. If what you have processed is mostly high priority, the new value is higher for the same work: a shield of 40% can read 43%.
+
+If your synced storage holds a `weightSelectionK` of your own, the lottery and the odds still use it. To keep the earlier draw, set it to `2.3026`.
+
+📖 [Prioritization & Sorting → How randomness works](Prioritization-&-Sorting.md#how-randomness-works-the-priority-weighted-lottery) · [Weighted Shield](Prioritization-&-Sorting.md#weighted-shield)
+
 ## v1.0.322 - December 29th, 2026
 
 ### 🐛 Fixed

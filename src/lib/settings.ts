@@ -951,7 +951,7 @@ export const IE_SETTINGS_SCHEMA: Record<IESettingId, SettingSpec> = {
     title: 'Display Weighted Priority Shield in Queue',
     description:
       'Shows what fraction of your total priority-weighted workload has been processed. ' +
-      'High-priority items carry exponentially more weight (~10× at the top vs the bottom), so ' +
+      'High-priority items carry exponentially more weight (~15× at the top vs the bottom), so ' +
       'processing them gives a bigger boost.',
   },
   [flashcardBarShieldId]: {

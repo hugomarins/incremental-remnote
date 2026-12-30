@@ -4,6 +4,25 @@
  */
 
 /**
+ * How many times the weight of the lowest-priority item (100th percentile) the
+ * highest-priority one (0th) carries. 10 until v1.0.324.
+ */
+export const TOP_TO_BOTTOM_WEIGHT = 15;
+
+/**
+ * Decay constant of the priority curve W(p) = e^(-k * p/100): k = ln(15) ≈ 2.708.
+ * The ONE definition: the Weighted Shield, its breakdown popup and the default of
+ * the queue's weighted lottery (`DEFAULT_WEIGHT_K` in sorting.ts) all read it, so
+ * the analytics and the draw cannot drift apart.
+ */
+export const WEIGHT_K = Math.log(TOP_TO_BOTTOM_WEIGHT);
+
+/** Weight of an item at relative percentile `p` (0 = top priority, 100 = bottom). */
+export function priorityWeight(p: number, k: number = WEIGHT_K): number {
+  return Math.exp((-k * p) / 100);
+}
+
+/**
  * Calculates a "volume-aware" percentile rank for a priority shield.
  * Unlike standard percentile which depends on the exact position of a specific item,
  * this calculation treats all items with the same priority as a block.
@@ -54,8 +73,8 @@ export function calculateVolumeBasedPercentile<T extends { priority: number }>(
  * Calculates a weighted priority completion metric across all items.
  *
  * The metric represents "what fraction of the total priority weight has been processed",
- * using exponential decay W(p) = e^(-k * p/100) with k ≈ 2.3026 so that
- * a 0-percentile item weighs ~10× a 100-percentile item.
+ * using exponential decay W(p) = e^(-k * p/100) (see WEIGHT_K), so that
+ * a 0-percentile item weighs ~15× a 100-percentile item.
  *
  * Shield = (processedWeight / totalWeight) × 100
  *
@@ -86,15 +105,13 @@ export function calculateWeightedShield<T extends { priority: number; remId: str
   const n = sorted.length;
 
   // 2. Compute total weight and due (unprocessed) weight
-  // k = ln(10) ≈ 2.3026 → a 0% item weighs 10× more than a 100% item
-  const k = 2.3026;
   let totalWeight = 0;
   let dueWeight = 0;
 
   for (let idx = 0; idx < n; idx++) {
     const item = sorted[idx];
     const p = ((idx + 1) / n) * 100;
-    const weight = Math.exp(-k * p / 100);
+    const weight = priorityWeight(p);
     totalWeight += weight;
 
     if (isDuePredicate(item)) {

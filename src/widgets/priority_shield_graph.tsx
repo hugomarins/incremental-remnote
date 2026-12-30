@@ -881,7 +881,7 @@ function PriorityShieldGraph() {
         </p>
 
         <p className="mb-3">
-          <b>Weighted Shield</b> (⚖️) measures the fraction of your total priority-weighted workload that has been processed. Each item is weighted exponentially by priority: high-priority items (low percentile) carry ~10× the weight of low-priority items. Processing any item increases the shield, and processing high-priority items gives a bigger boost. 100% means everything is processed; a low value means significant high-priority material remains unreviewed. Toggle its display with the "Show Weighted Shield" checkbox at the top of the widget.
+          <b>Weighted Shield</b> (⚖️) measures the fraction of your total priority-weighted workload that has been processed. Each item is weighted exponentially by priority: high-priority items (low percentile) carry ~15× the weight of low-priority items (~10× on days recorded before v1.0.324, so the line steps there). Processing any item increases the shield, and processing high-priority items gives a bigger boost. 100% means everything is processed; a low value means significant high-priority material remains unreviewed. Toggle its display with the "Show Weighted Shield" checkbox at the top of the widget.
         </p>
 
         <div>

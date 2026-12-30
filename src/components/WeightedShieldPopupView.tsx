@@ -2,6 +2,7 @@ import { usePlugin } from '@remnote/plugin-sdk';
 import { doneBarColor, isBarFull } from '../lib/ui_helpers';
 import React from 'react';
 import { WeightedShieldBreakdown } from '../lib/utils';
+import { priorityWeight, TOP_TO_BOTTOM_WEIGHT, WEIGHT_K } from '../lib/shield_math';
 import { currentSubQueueIdKey } from '../lib/consts';
 import { getMonthlyBestAbsolutePriorityShield } from '../lib/shield_history';
 import { CardMemoryAnalyticsView } from './CardMemoryAnalyticsView';
@@ -57,8 +58,6 @@ interface WeightedShieldPopupContext {
   groups?: WeightedShieldGroup[];
 }
 
-const WEIGHT_K = 2.3026;
-
 function SubsetStatsPanel({
   sortedItems,
   totalWeight,
@@ -92,7 +91,7 @@ function SubsetStatsPanel({
     const cumDue = new Int32Array(N + 1);
     for (let i = 0; i < N; i++) {
       const percentile = ((i + 1) / N) * 100;
-      const w = Math.exp((-WEIGHT_K * percentile) / 100);
+      const w = priorityWeight(percentile);
       cumWeight[i + 1] = cumWeight[i] + w;
       cumDue[i + 1] = cumDue[i] + (sortedItems[i].isDue ? 1 : 0);
     }
@@ -670,8 +669,8 @@ export function WeightedShieldPopup() {
             paddingBottom: '10px',
           }}>
             Each {blurbSubject} is
-            weighted by priority percentile: top-priority items (0%) carry ~10× the weight of
-            bottom-priority items (100%), using W = e^(−2.3026 × p/100).
+            weighted by priority percentile: top-priority items (0%) carry ~{TOP_TO_BOTTOM_WEIGHT}× the weight of
+            bottom-priority items (100%), using W = e^(−{WEIGHT_K.toFixed(3)} × p/100).
             The shield shows what fraction of total priority weight has been processed.
             Higher = better. Items in the current queue card count as "being processed".
           </div>

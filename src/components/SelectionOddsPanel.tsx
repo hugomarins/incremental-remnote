@@ -30,6 +30,7 @@ import {
 } from '../lib/consts';
 import { CardPriorityInfo } from '../lib/card_priority/types';
 import { DEFAULT_WEIGHT_K, getCardRandomness, getSortingRandomness, getWeightSelectionK } from '../lib/sorting';
+import { priorityWeight } from '../lib/shield_math';
 import { RemText } from './RemText';
 
 export type OddsItemKind = 'incRem' | 'card';
@@ -108,7 +109,7 @@ function resolveSide(
   return {
     percentile,
     priority,
-    weight: Math.exp((-weightK * percentile) / 100),
+    weight: priorityWeight(percentile, weightK),
     belowUniverse,
   };
 }
