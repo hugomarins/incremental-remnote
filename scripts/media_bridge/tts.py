@@ -6,7 +6,10 @@ Engines, chosen by ear on notes that mix English and Portuguese:
   - Gemini TTS (default): ONE CALL PER LANGUAGE BLOCK, because speechConfig.languageCode
     takes a single code (a list or "en-US,pt-BR" is rejected, and without a code
     Portuguese comes out Spanish). Voice drawn from an approved list. Never put style
-    instructions in the text: Gemini reads them aloud.
+    instructions in the text: Gemini reads them aloud. They go apart, in the part's
+    speechMetadata (synthesize's `style`, 2026-12-30: "whispering" was obeyed). Keep them to a
+    few words, and never on a fragment of a sentence: told it was one, the voice made up the
+    words that were missing.
     Gemini TTS is generative: a call can add invented sentences, loop or skip words. So
     calls are short (GEMINI_CALL_CHARS) and each one is transcribed with a local
     whisper.cpp (whisper-cli + model, see verify_speech) and redone up to
@@ -226,8 +229,8 @@ def _after(before: str, said: str) -> str:
 
 
 INLINE = re.compile(r"<(pt|en)>(.*?)</\1>", re.S)
-# A stress mark: **a few words** inside a line, the one markdown a script may hold. Gemini TTS takes no instruction
-# (a system instruction is refused, one in the text is read aloud), but it does not read these asterisks aloud and
+# A stress mark: **a few words** inside a line, the one markdown a script may hold. Gemini TTS takes no
+# instruction in the text (it is read aloud; a system instruction is refused; a `style` for the whole call goes apart), but it does not read these asterisks aloud and
 # may lean on the words (the Corpus Reader's cloze answers, 2026-12-07). Azure and ElevenLabs get the bare words.
 STRESS = re.compile(r"\*\*([^*\n]{1,80}?)\*\*")
 
@@ -788,9 +791,10 @@ def _ffmpeg(*args) -> None:
         raise TTSError(f"ffmpeg: {proc.stderr.strip()[-300:]}")
 
 
-def gemini(lang: str, text: str, dest: Path, key: str, voice: str, log) -> int:
+def gemini(lang: str, text: str, dest: Path, key: str, voice: str, log, style: str | None = None) -> int:
+    """`style`: how to say it ("calm, neutral, even tone"), sent apart from the text and never read aloud."""
     model = config().get("geminiModel") or GEMINI_MODEL
-    body = {"contents": [{"parts": [{"text": text}]}],
+    body = {"contents": [{"parts": [{"text": text, **({"speechMetadata": {"style": style}} if style else {})}]}],
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {
                 "languageCode": LOCALE[lang],
                 "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}}
@@ -1323,9 +1327,9 @@ def check_take(text: str, wav: Path, lang: str, engine: str) -> tuple[dict, int]
 def synthesize(script: str, out: Path, engine: str = "auto", voice: str | None = None,
                key_set: dict | None = None,
                progress: Callable[[str], None] | None = None, extra: dict | None = None,
-               _update: dict | None = None) -> dict:
-    """Script -> mono 64 kbps mp3 at `out`. Returns a summary; raises TTSError. `extra`: more fields for the join
-    map. `_update` (update() only): {"calls", "spans", "wav"}: the layout update_layout made, whose ("kept", from,
+               _update: dict | None = None, style: str | None = None) -> dict:
+    """Script -> mono 64 kbps mp3 at `out`. Returns a summary; raises TTSError. `style`: how every line is said
+    (Gemini API only: see gemini()). `extra`: more fields for the join map. `_update` (update() only): {"calls", "spans", "wav"}: the layout update_layout made, whose ("kept", from,
     to, entry) calls are cut from `wav`, the old audio decoded, instead of spoken."""
     log = progress or (lambda _msg: None)
     ks = key_set if key_set is not None else keys()
@@ -1335,6 +1339,8 @@ def synthesize(script: str, out: Path, engine: str = "auto", voice: str | None =
     if not p["ok"]:
         raise TTSError("script problems:\n  " + "\n  ".join(p["errors"]))
     eng = p["engine"]
+    if style and eng != "gemini":
+        raise TTSError(f"{ENGINES[eng]['label']} takes no style")
     if p["missing"]:
         raise TTSError(f"missing {', '.join(p['missing'])} (environment, or the envFile in {CONFIG_FILE})")
     voice = voice if voice in p["voices"] else random.choice(p["voices"])
@@ -1380,7 +1386,7 @@ def synthesize(script: str, out: Path, engine: str = "auto", voice: str | None =
                         if c[0] == "vertex":
                             got = vertex(c[1], text, wa, ks["GOOGLE_CLOUD_API_KEY"], voice, log)
                         else:
-                            got = gemini(c[1], text, wa, ks["GEMINI_API_KEY"], voice, log)
+                            got = gemini(c[1], text, wa, ks["GEMINI_API_KEY"], voice, log, style)
                         tokens += got
                     except NoAudio as e:
                         retries += 1
